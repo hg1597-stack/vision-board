@@ -787,7 +787,7 @@
     safeSet(STORAGE_KEYS.visitedStage(stage.id), "1");
     cleanupStage2Storage();
 
-    const wrapper = createRouteLayout(`${stage.number} ${stage.title}`, getParentRoute(route));
+    const wrapper = createRouteLayout(`${stage.number} ${stage.title}:\n${stage.subtitle}`, getParentRoute(route));
     wrapper.classList.add("stage2-panel");
     wrapper.append(createStage2Screen(stage, info));
     appViewShell.append(wrapper);
@@ -809,7 +809,6 @@
   }
 
   function renderStage2Hub(parent, stage, page) {
-    parent.append(el("h2", "manual-title stage2-main-title", stage.sourceHeading.replace(/^STAGE 2\\.\\s*/, "")));
     renderStage2Blocks(parent, page.introBlocks);
     const choices = el("div", "stage2-choice-grid");
     for (const choice of page.choices || []) {
