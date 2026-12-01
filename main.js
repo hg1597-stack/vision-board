@@ -42,13 +42,15 @@
     stage2Contract: (contractId, pageNumber) => `#/stage2/contracts/${contractId}/${pageNumber}`,
     stage3Hub: "#/stage3",
     stage4Hub: "#/stage4",
-    stage4Room: (roomId) => `#/stage4/${roomId}`,
+    stage4Room: (roomId, itemNo = "") => `#/stage4/${roomId}${itemNo ? `/${itemNo}` : ""}`,
     stage3Room: (roomId, docId = "") => `#/stage3/${roomId}${docId ? `/${encodeURIComponent(docId)}` : ""}`,
   };
   const STORAGE_KEYS = {
     lastPath: "hsb-manual-last-path",
     menuPage: "hsb-manual-menu-page",
     stage4Zone: (zoneId) => `hsb-manual-stage4-zone-${zoneId}`,
+    stage4Item: (zoneId, itemNo) => `hsb-manual-stage4-item-${zoneId}-${itemNo}`,
+    stage4Todo: (zoneId, itemNo, todoIndex) => `hsb-manual-stage4-todo-${zoneId}-${itemNo}-${todoIndex}`,
     visitedStage: (stageId) => `hsb-manual-visited-stage-${stageId}`,
     visitedNpc: (npcId) => `hsb-manual-visited-npc-${npcId}`,
     checklist: (stageId, itemId) => `hsb-manual-check-${stageId}-${itemId}`,
@@ -936,12 +938,30 @@
     wrapper.classList.add("stage3-panel", "stage4-panel");
     if (info.type === "hub") renderStage4Harbor(stage, wrapper);
     else if (info.room.kind === "timeline") renderStage4Entrance(stage, info.room, wrapper);
-    else renderStage4ZoneRoom(stage, info.room, wrapper);
+    else renderStage4ZoneRoom(stage, info.room, wrapper, info.itemNo || 1);
     appViewShell.append(wrapper);
   }
 
+  function isStage4ItemOpened(zone, itemNo) {
+    if (safeGet(STORAGE_KEYS.stage4Item(zone.id, itemNo)) === "1") return true;
+    return itemNo === 1 && (zone.aliases || []).concat(zone.id).some((id) => safeGet(STORAGE_KEYS.stage4Zone(id)) === "1") && getStage4ItemCount(zone) === 1;
+  }
+
+  function getStage4ItemCount(zone) {
+    const room = getStage4().rooms.find((candidate) => candidate.id === zone.id);
+    return room && room.items ? room.items.length : 1;
+  }
+
+  function isStage4ZoneCleared(zone) {
+    const count = getStage4ItemCount(zone);
+    for (let itemNo = 1; itemNo <= count; itemNo += 1) {
+      if (!isStage4ItemOpened(zone, itemNo)) return false;
+    }
+    return true;
+  }
+
   function getStage4ClearedCount(stage) {
-    return stage.harbor.zones.filter((zone) => zone.kind === "zone" && safeGet(STORAGE_KEYS.stage4Zone(zone.id)) === "1").length;
+    return stage.harbor.zones.filter((zone) => zone.kind === "zone" && isStage4ZoneCleared(zone)).length;
   }
 
   function renderStage4Harbor(stage, wrapper) {
@@ -964,7 +984,7 @@
       const item = el("li", "harbor-slot");
       const building = createActionButton("", () => navigate(zone.route), "harbor-building");
       building.innerHTML = "";
-      const cleared = safeGet(STORAGE_KEYS.stage4Zone(zone.id)) === "1";
+      const cleared = isStage4ZoneCleared(zone);
       building.append(el("span", "harbor-roof"), el("span", "dungeon-floor", zone.floor), el("span", "harbor-building-icon", zone.icon), el("strong", "dungeon-title", zone.title));
       const chips = el("span", "dungeon-contracts");
       for (const contract of zone.contracts || []) chips.append(el("span", "dungeon-contract-chip", contract));
@@ -996,11 +1016,13 @@
     wrapper.append(card);
   }
 
-  function renderStage4ZoneRoom(stage, room, wrapper) {
-    safeSet(STORAGE_KEYS.stage4Zone(room.id), "1");
+  function renderStage4ZoneRoom(stage, room, wrapper, itemNo) {
     const card = el("section", "reader-card stage2-page stage2-wide-page floor-body-card");
     const sequence = stage.harbor.zones.filter((zone) => zone.kind === "zone").map((zone) => zone.id);
     const index = sequence.indexOf(room.id);
+    const items = room.items || [];
+    if (items.length) safeSet(STORAGE_KEYS.stage4Item(room.id, itemNo), "1");
+    else safeSet(STORAGE_KEYS.stage4Zone(room.id), "1");
 
     const nav = el("div", "floor-nav");
     const actions = el("div", "floor-actions");
@@ -1011,14 +1033,89 @@
     next.disabled = index < 0 || index >= sequence.length - 1;
     actions.append(prev, next);
     nav.append(el("p", "manual-kicker floor-breadcrumb", `${stage.number} > ${room.floor} ${room.icon} ${room.title.replace(/^Z\d\s*/, "")}`), actions);
+    card.append(nav);
+
+    if (items.length > 1) card.append(createStage4ItemTabs(room, items, itemNo));
 
     const body = el("article", "floor-doc-body");
-    body.append(createKicker(`${room.icon} ${room.title}`), createArticleBadges(room.contracts || []));
-    const section = el("section", "doc-section");
-    section.append(el("h3", "section-title", room.readyTitle || "상세 설명 준비 중"), createReadableParagraph(room.readyText || ""));
-    body.append(section);
-    card.append(nav, body);
+    if (items.length) {
+      const item = items[itemNo - 1];
+      body.append(createKicker(`${room.icon} ${room.title}`));
+      const section = el("section", "doc-section");
+      section.append(el("h3", "section-title", items.length > 1 ? `${toCircledNumber(itemNo)} ${item.title}` : item.title));
+      item.blocks.forEach((block, blockIndex) => section.append(createStage4Block(room, itemNo, block, blockIndex)));
+      body.append(section);
+    } else {
+      body.append(createKicker(`${room.icon} ${room.title}`), createArticleBadges(room.contracts || []));
+      const section = el("section", "doc-section");
+      section.append(el("h3", "section-title", room.readyTitle || "상세 설명 준비 중"), createReadableParagraph(room.readyText || ""));
+      body.append(section);
+    }
+    card.append(body);
+    if (items.length > 1) card.append(createStage4ItemPager(room, items.length, itemNo));
+    if (state.stage3Toast) card.append(el("div", "stage3-copy-toast", state.stage3Toast));
     wrapper.append(card);
+  }
+
+  function createStage4ItemTabs(room, items, itemNo) {
+    const tabs = el("div", "doc-tabs stage4-item-tabs");
+    tabs.setAttribute("role", "group");
+    tabs.setAttribute("aria-label", `${room.title} 하위 항목`);
+    items.forEach((item, index) => {
+      const button = createActionButton("", () => navigate(ROUTES.stage4Room(room.id, index + 1)), index + 1 === itemNo ? "contract-item-card doc-tab is-active" : "contract-item-card doc-tab");
+      button.innerHTML = "";
+      button.setAttribute("aria-pressed", index + 1 === itemNo ? "true" : "false");
+      button.append(el("strong", "contract-name", `${toCircledNumber(index + 1)} ${item.title}`));
+      tabs.append(button);
+    });
+    return tabs;
+  }
+
+  function createStage4ItemPager(room, count, itemNo) {
+    const controls = el("div", "pager-controls");
+    const prev = createActionButton("[◀ 이전]", () => navigate(ROUTES.stage4Room(room.id, itemNo - 1)), "ghost-button");
+    const next = createActionButton("[다음 ▶]", () => navigate(ROUTES.stage4Room(room.id, itemNo + 1)), "ghost-button");
+    prev.disabled = itemNo <= 1;
+    next.disabled = itemNo >= count;
+    controls.append(prev, createPageDots(count, itemNo - 1), next);
+    return controls;
+  }
+
+  function createStage4Block(room, itemNo, block, blockIndex) {
+    if (block.type === "prompt") return createStage3PromptBox("프롬프트", block.text);
+    if (block.type === "todo") {
+      const list = el("ul", "stage4-todo-list");
+      list.setAttribute("aria-label", "해야 할 일");
+      block.items.forEach((text, todoIndex) => {
+        const li = el("li", "duty-card stage4-todo-item");
+        const label = el("label", "doc-task-title");
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.className = "doc-task-check";
+        const key = STORAGE_KEYS.stage4Todo(room.id, itemNo, `${blockIndex}-${todoIndex}`);
+        checkbox.checked = safeGet(key) === "1";
+        checkbox.addEventListener("change", () => safeSet(key, checkbox.checked ? "1" : "0"));
+        const copy = el("span", "readable-copy");
+        appendRichText(copy, text);
+        label.append(checkbox, copy);
+        li.append(label);
+        list.append(li);
+      });
+      return list;
+    }
+    if (block.type === "warn" || block.type === "tool" || block.type === "folder") {
+      const meta = { warn: ["⚠️", "주의"], tool: ["🧰", "필수 툴"], folder: ["📁", "예제 폴더"] }[block.type];
+      const box = el("div", `stage4-block stage4-${block.type}`);
+      box.setAttribute("role", "note");
+      box.setAttribute("aria-label", meta[1]);
+      const icon = el("span", "stage4-block-icon", meta[0]);
+      icon.setAttribute("aria-hidden", "true");
+      const copy = el("p", "manual-copy readable-copy");
+      appendRichText(copy, block.text);
+      box.append(icon, copy);
+      return box;
+    }
+    return createReadableParagraph(block.text);
   }
 
   function renderStage3Map(stage, wrapper) {
@@ -1070,7 +1167,8 @@
     const timeline = el("ol", "deal-timeline");
     for (const step of room.timeline.steps || []) {
       const item = el("li", step.emphasis ? "timeline-step is-emphasis" : "timeline-step");
-      item.append(el("span", "timeline-date", step.date || "→"), el("strong", "timeline-label", step.label || ""));
+      const label = step.route ? createActionButton(step.label || "", () => navigate(step.route), "inline-link-button timeline-link") : el("strong", "timeline-label", step.label || "");
+      item.append(el("span", "timeline-date", step.date || "→"), label);
       timeline.append(item);
     }
     parent.append(timeline);
@@ -1576,9 +1674,12 @@
     const stage = getStage4();
     if (!stage) return null;
     if (route === ROUTES.stage4Hub) return { type: "hub" };
-    const match = route.match(/^#\/stage4\/([^/]+)$/);
-    const room = match && stage.rooms.find((candidate) => candidate.id === match[1]);
-    return room ? { type: "room", room } : null;
+    const match = route.match(/^#\/stage4\/([^/]+)(?:\/([0-9]+))?$/);
+    const room = match && stage.rooms.find((candidate) => candidate.id === match[1] || (candidate.aliases || []).includes(match[1]));
+    if (!room) return null;
+    if (!room.items) return match[2] ? null : { type: "room", room };
+    const itemNo = match[2] ? Number(match[2]) : 1;
+    return itemNo >= 1 && itemNo <= room.items.length ? { type: "room", room, itemNo } : null;
   }
 
   function getStageDefaultRoute(stageId) {
@@ -1878,6 +1979,14 @@
         return;
       }
       if (state.route !== ROUTES.menu) goBack(getParentRoute(state.route));
+      return;
+    }
+
+    const stage4Info = state.route.startsWith("#/stage4/") ? getStage4RouteInfo(state.route) : null;
+    if (stage4Info && stage4Info.room && stage4Info.room.items && stage4Info.room.items.length > 1 && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      const nextNo = stage4Info.itemNo + (event.key === "ArrowRight" ? 1 : -1);
+      event.preventDefault();
+      if (nextNo >= 1 && nextNo <= stage4Info.room.items.length) navigate(ROUTES.stage4Room(stage4Info.room.id, nextNo));
       return;
     }
 
