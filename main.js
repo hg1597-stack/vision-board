@@ -69,6 +69,7 @@
     manual: null,
     route: "",
     routeHistory: [],
+    lockDialog: null,
     stage1IntroPage: 0,
     diagramStep: 0,
     diagramMode: "tour",
@@ -256,7 +257,10 @@
     const savedPath = safeGet(STORAGE_KEYS.lastPath);
     const currentHash = window.location.hash;
     const initialRoute = getValidRoute(currentHash) || getValidRoute(savedPath) || ROUTES.menu;
-    navigate(initialRoute, { replace: true, silent: true });
+    window.history.replaceState({ hsb: "base" }, "", initialRoute);
+    window.history.pushState({ hsb: "app" }, "", initialRoute);
+    state.route = "";
+    renderRoute(initialRoute);
   }
 
   function navigate(route, options = {}) {
@@ -389,7 +393,7 @@
   function renderStageSelect(page = 1) {
     const pageCount = getMenuPageCount();
     safeSet(STORAGE_KEYS.menuPage, String(page));
-    const wrapper = createRouteLayout("스테이지 선택", ROUTES.menu);
+    const wrapper = createRouteLayout("스테이지 선택");
     wrapper.classList.add("menu-pager-panel");
     const grid = el("div", "stage-grid");
     const stages = state.manual.stages.filter((stage) => (Number(stage.menuPage) || 1) === page);
@@ -453,7 +457,7 @@
     const stage = getStage0();
     safeSet(STORAGE_KEYS.visitedStage(stage.id), "1");
 
-    const wrapper = createRouteLayout(`${stage.number} ${stage.title}`, menuRouteForStage("stage-0"));
+    const wrapper = createRouteLayout(`${stage.number} ${stage.title}`);
     const intro = el("section", "village-intro");
     intro.append(createKicker("TUTORIAL VILLAGE"), createTitle(stage.subtitle || stage.title));
     for (const paragraph of stage.intro.paragraphs || []) {
@@ -485,7 +489,7 @@
   function renderCompany(companyId) {
     const company = getCompany(companyId);
     const stage = getStage0();
-    const wrapper = createRouteLayout(company.name, ROUTES.stage0);
+    const wrapper = createRouteLayout(company.name);
     const split = el("div", "village-split");
 
     const notes = el("section", "notice-board");
@@ -522,7 +526,7 @@
     const npc = getNpc(company, match[2]);
     safeSet(STORAGE_KEYS.visitedNpc(npc.id), "1");
 
-    const wrapper = createRouteLayout("NPC 도감", companyRoute(company.id));
+    const wrapper = createRouteLayout("NPC 도감");
     const dex = el("article", "npc-dex");
     const avatar = el("div", "npc-avatar large-avatar");
     avatar.innerHTML = createPixelAvatar(npc.seed || npc.id, npc.color || "#81ff74");
@@ -547,7 +551,7 @@
     const activeTab = getStage1TabFromRoute(route) || "intro";
     safeSet(STORAGE_KEYS.visitedStage(stage.id), "1");
 
-    const wrapper = createRouteLayout(`${stage.number} ${stage.title}`, menuRouteForStage("stage-1"));
+    const wrapper = createRouteLayout(`${stage.number} ${stage.title}`);
     wrapper.classList.add("stage1-panel");
     wrapper.append(createStage1Tabs(stage, activeTab));
 
@@ -871,7 +875,7 @@
     safeSet(STORAGE_KEYS.visitedStage(stage.id), "1");
     cleanupStage2Storage();
 
-    const wrapper = createRouteLayout(`${stage.number} ${stage.title}:\n${stage.subtitle}`, getParentRoute(route));
+    const wrapper = createRouteLayout(`${stage.number} ${stage.title}:\n${stage.subtitle}`);
     wrapper.classList.add("stage2-panel");
     wrapper.append(createStage2Screen(stage, info));
     appViewShell.append(wrapper);
@@ -922,7 +926,7 @@
     const info = getStage3RouteInfo(route) || getStage3RouteInfo(ROUTES.stage3Hub);
     safeSet(STORAGE_KEYS.visitedStage(stage.id), "1");
 
-    const wrapper = createRouteLayout(`${stage.number} ${stage.title}`, getParentRoute(route));
+    const wrapper = createRouteLayout(`${stage.number} ${stage.title}`);
     wrapper.classList.add("stage3-panel");
     if (info.type === "hub") renderStage3Map(stage, wrapper);
     else renderStage3Room(stage, info.room, wrapper, info.docId);
@@ -934,7 +938,7 @@
     const info = getStage4RouteInfo(route) || getStage4RouteInfo(ROUTES.stage4Hub);
     safeSet(STORAGE_KEYS.visitedStage(stage.id), "1");
 
-    const wrapper = createRouteLayout(`${stage.number} ${stage.title}`, getParentRoute(route));
+    const wrapper = createRouteLayout(`${stage.number} ${stage.title}`);
     wrapper.classList.add("stage3-panel", "stage4-panel");
     if (info.type === "hub") renderStage4Harbor(stage, wrapper);
     else if (info.room.kind === "timeline") renderStage4Entrance(stage, info.room, wrapper);
@@ -1605,45 +1609,93 @@
     }
   }
 
-  function createRouteLayout(title, backRoute) {
+  function createRouteLayout(title) {
     const wrapper = createPanel("route-panel");
     const nav = el("div", "route-nav");
-    nav.append(createActionButton("[◀ 뒤로]", () => goBack(backRoute), "back-button"));
-    nav.append(createActionButton("[⌂ 메뉴]", () => navigate(ROUTES.menu), "ghost-button"));
+    nav.append(createActionButton("[◀ 뒤로]", () => goBack(), "back-button"));
+    nav.append(createActionButton("[⌂ 메뉴]", () => navigate(getMenuRouteForRoute(state.route)), "ghost-button"));
     wrapper.append(nav, createTitle(title));
     return wrapper;
   }
 
-  function goBack(fallbackRoute) {
+  function goBack() {
     playSelect();
-    if (fallbackRoute) {
-      state.routeHistory = [];
-      navigate(fallbackRoute, { replace: true });
+    if (state.lockDialog) {
+      closeLockDialog();
       return;
     }
-    if (state.routeHistory.length > 0) {
-      state.routeHistory.pop();
-      window.history.back();
-      return;
-    }
-    navigate(fallbackRoute || getParentRoute(state.route), { replace: true });
+    const parent = getParentRoute(state.route);
+    if (parent) navigate(parent, { replace: true });
+    else openLockDialog();
   }
 
+  // Single source of truth for route hierarchy. null means "menu root": back asks to return to boot/lock.
+  const ROUTE_PARENT_RULES = [
+    [(r) => r === ROUTES.menu || r === ROUTES.stages || r.startsWith("#/menu/"), () => null],
+    [(r) => r === ROUTES.stage0, () => menuRouteForStage("stage-0")],
+    [(r) => r.startsWith("#/stage/1/"), () => menuRouteForStage("stage-1")],
+    [(r) => r.startsWith("#/stage4/") && r !== ROUTES.stage4Hub, () => ROUTES.stage4Hub],
+    [(r) => r === ROUTES.stage4Hub, () => menuRouteForStage("stage-4")],
+    [(r) => r.startsWith("#/stage2/contracts/"), () => ROUTES.stage2Contracts],
+    [(r) => r === ROUTES.stage2Contracts || r === ROUTES.stage2Advice, () => ROUTES.stage2Hub],
+    [(r) => r === ROUTES.stage2Hub, () => menuRouteForStage("stage-2")],
+    [(r) => r.startsWith("#/stage3/"), () => ROUTES.stage3Hub],
+    [(r) => r === ROUTES.stage3Hub, () => menuRouteForStage("stage-3")],
+    [(r) => r.includes("/npc/"), (r) => r.replace(/\/npc\/[^/]+$/, "")],
+    [(r) => r.includes("/company/"), () => ROUTES.stage0],
+  ];
+
   function getParentRoute(route) {
-    if (!route || route === ROUTES.menu) return ROUTES.menu;
-    if (route === ROUTES.stages || route.startsWith("#/menu/")) return ROUTES.menu;
-    if (route === ROUTES.stage0) return menuRouteForStage("stage-0");
-    if (route.startsWith("#/stage/1/")) return menuRouteForStage("stage-1");
-    if (route.startsWith("#/stage4/")) return ROUTES.stage4Hub;
-    if (route === ROUTES.stage4Hub) return menuRouteForStage("stage-4");
-    if (route.startsWith("#/stage2/contracts/")) return ROUTES.stage2Contracts;
-    if (route === ROUTES.stage2Contracts || route === ROUTES.stage2Advice) return ROUTES.stage2Hub;
-    if (route === ROUTES.stage2Hub) return ROUTES.menu;
-    if (route.startsWith("#/stage3/")) return ROUTES.stage3Hub;
-    if (route === ROUTES.stage3Hub) return ROUTES.menu;
-    if (route.includes("/npc/")) return route.replace(/\/npc\/[^/]+$/, "");
-    if (route.includes("/company/")) return ROUTES.stage0;
-    return ROUTES.menu;
+    if (!route) return null;
+    const rule = ROUTE_PARENT_RULES.find(([match]) => match(route));
+    return rule ? rule[1](route) : null;
+  }
+
+  function getMenuRouteForRoute(route) {
+    const stageId = route.startsWith("#/stage/0") ? "stage-0"
+      : route.startsWith("#/stage/1") ? "stage-1"
+      : route.startsWith("#/stage2") ? "stage-2"
+      : route.startsWith("#/stage3") ? "stage-3"
+      : route.startsWith("#/stage4") ? "stage-4" : "";
+    return stageId ? menuRouteForStage(stageId) : ROUTES.menuPage(getSavedMenuPage());
+  }
+
+  function openLockDialog() {
+    if (state.lockDialog) return;
+    const overlay = el("div", "lock-dialog-backdrop");
+    const box = el("div", "panel lock-dialog");
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    box.setAttribute("aria-label", "잠금 화면 확인");
+    const cancel = createActionButton("[취소]", () => closeLockDialog(), "ghost-button");
+    const confirm = createActionButton("[처음으로]", () => confirmLock(), "back-button");
+    const actions = el("div", "route-nav");
+    actions.append(cancel, confirm);
+    box.append(el("p", "route-hint", "처음 화면(잠금)으로 돌아갈까요?"), actions);
+    overlay.append(box);
+    overlay.addEventListener("click", (event) => { if (event.target === overlay) closeLockDialog(); });
+    app.append(overlay);
+    state.lockDialog = overlay;
+    window.history.pushState({ hsb: "modal" }, "", window.location.hash);
+    cancel.focus({ preventScroll: true });
+  }
+
+  function removeLockDialog() {
+    if (!state.lockDialog) return;
+    state.lockDialog.remove();
+    state.lockDialog = null;
+  }
+
+  function closeLockDialog() {
+    if (!state.lockDialog) return;
+    removeLockDialog();
+    if (window.history.state && window.history.state.hsb === "modal") window.history.back();
+  }
+
+  function confirmLock() {
+    removeLockDialog();
+    window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    bootSequence();
   }
 
   function getStage(stageId) {
@@ -1971,6 +2023,19 @@
   function handleRouteKeydown(event) {
     if (state.activeView !== "manual") return;
 
+    if (state.lockDialog) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeLockDialog();
+      } else if (event.key === "Tab") {
+        const buttons = [...state.lockDialog.querySelectorAll("button")];
+        const idx = buttons.indexOf(document.activeElement);
+        event.preventDefault();
+        buttons[(idx + (event.shiftKey ? buttons.length - 1 : 1)) % buttons.length].focus();
+      }
+      return;
+    }
+
     if (event.key === "Escape") {
       event.preventDefault();
       if (state.activeNodeId) {
@@ -1978,7 +2043,7 @@
         renderRoute(state.route);
         return;
       }
-      if (state.route !== ROUTES.menu) goBack(getParentRoute(state.route));
+      if (state.route !== ROUTES.menu) goBack();
       return;
     }
 
@@ -2035,6 +2100,22 @@
   identityForm.addEventListener("submit", verifyIdentity);
   muteButton.addEventListener("click", toggleMute);
   rebootButton.addEventListener("click", bootSequence);
+
+  window.addEventListener("popstate", (event) => {
+    if (!state.unlocked) return;
+    const marker = event.state && event.state.hsb;
+    if (state.lockDialog && marker !== "modal") {
+      removeLockDialog();
+      return;
+    }
+    if (marker !== "base") return;
+    const parent = getParentRoute(state.route);
+    const target = parent || state.route || ROUTES.menu;
+    window.history.pushState({ hsb: "app" }, "", target);
+    state.route = "";
+    renderRoute(target);
+    if (!parent) openLockDialog();
+  });
 
   window.addEventListener("hashchange", () => {
     if (!state.unlocked) return;

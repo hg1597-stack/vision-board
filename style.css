@@ -2094,3 +2094,23 @@ button:focus-visible,
 .stage4-folder .manual-copy {
   color: var(--neon);
 }
+
+.lock-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.72);
+}
+
+.lock-dialog {
+  width: min(420px, 100%);
+  text-align: center;
+}
+
+.lock-dialog .route-nav {
+  justify-content: center;
+  margin: 18px 0 0;
+}
