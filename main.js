@@ -39,6 +39,8 @@
     stage2Contracts: "#/stage2/contracts",
     stage2Advice: "#/stage2/advice",
     stage2Contract: (contractId, pageNumber) => `#/stage2/contracts/${contractId}/${pageNumber}`,
+    stage3Hub: "#/stage3",
+    stage3Room: (roomId) => `#/stage3/${roomId}`,
   };
   const STORAGE_KEYS = {
     lastPath: "hsb-manual-last-path",
@@ -274,7 +276,8 @@
     const stage0 = getStage("stage-0");
     const stage1 = getStage("stage-1");
     const stage2 = getStage("stage-2");
-    if (!stage0 && !stage1 && !stage2) return normalized === ROUTES.menu || normalized === ROUTES.stages ? normalized : null;
+    const stage3 = getStage("stage-3");
+    if (!stage0 && !stage1 && !stage2 && !stage3) return normalized === ROUTES.menu || normalized === ROUTES.stages ? normalized : null;
 
     if (normalized === ROUTES.menu || normalized === ROUTES.stages || (stage0 && normalized === ROUTES.stage0)) {
       return normalized;
@@ -285,6 +288,10 @@
     }
 
     if (stage2 && getStage2RouteInfo(normalized)) {
+      return normalized;
+    }
+
+    if (stage3 && getStage3RouteInfo(normalized)) {
       return normalized;
     }
 
@@ -314,6 +321,7 @@
     else if (validRoute === ROUTES.stage0) renderStage0();
     else if (validRoute.startsWith("#/stage/1/")) renderStage1(validRoute);
     else if (validRoute.startsWith("#/stage2")) renderStage2(validRoute);
+    else if (validRoute.startsWith("#/stage3")) renderStage3(validRoute);
     else if (validRoute.includes("/npc/")) renderNpcRoute(validRoute);
     else renderCompanyRoute(validRoute);
 
@@ -833,6 +841,95 @@
     parent.append(createTipBox(page.blocks, "개별 자문 요청"));
   }
 
+  function renderStage3(route) {
+    const stage = getStage3();
+    const info = getStage3RouteInfo(route) || getStage3RouteInfo(ROUTES.stage3Hub);
+    safeSet(STORAGE_KEYS.visitedStage(stage.id), "1");
+
+    const wrapper = createRouteLayout(`${stage.number} ${stage.title}`, getParentRoute(route));
+    wrapper.classList.add("stage3-panel");
+    if (info.type === "hub") renderStage3Map(stage, wrapper);
+    else renderStage3Room(stage, info.room, wrapper);
+    appViewShell.append(wrapper);
+  }
+
+  function renderStage3Map(stage, wrapper) {
+    const card = el("section", "reader-card stage3-map-card");
+    card.append(createKicker("DUNGEON MAP"), createReadableParagraph(stage.dungeon.intro));
+
+    const map = el("div", "dungeon-map");
+    for (const zone of stage.dungeon.zones || []) {
+      const zoneButton = createActionButton("", () => navigate(zone.route || ROUTES.stage3Room(zone.id)), `dungeon-zone dungeon-zone-${zone.status || "ready"}`);
+      zoneButton.innerHTML = "";
+      const icon = el("span", "dungeon-icon", zone.icon || "◆");
+      const copy = el("span", "dungeon-copy");
+      copy.append(
+        el("span", "dungeon-floor", zone.floor || ""),
+        el("strong", "dungeon-title", zone.title || ""),
+        el("span", "dungeon-label", zone.label || ""),
+      );
+      const contracts = el("span", "dungeon-contracts");
+      for (const contract of zone.contracts || []) {
+        contracts.append(el("span", "dungeon-contract-chip", contract));
+      }
+      copy.append(contracts);
+      zoneButton.append(icon, copy);
+      map.append(zoneButton);
+    }
+
+    card.append(map);
+    wrapper.append(card);
+  }
+
+  function renderStage3Room(stage, room, wrapper) {
+    const card = el("section", "reader-card stage3-room-card");
+    const zone = stage.dungeon.zones.find((item) => item.id === room.id) || {};
+    card.append(createKicker(zone.floor || "ROOM"), el("h3", "manual-title stage3-room-title", `${room.icon || zone.icon || ""} ${room.title}`.trim()));
+    if (room.kind === "timeline") renderStage3Timeline(room, card);
+    else renderStage3ReadyRoom(room, card);
+    wrapper.append(card);
+  }
+
+  function renderStage3Timeline(room, parent) {
+    parent.append(el("p", "stage3-example", room.example || ""));
+    const timeline = el("ol", "deal-timeline");
+    for (const step of room.timeline.steps || []) {
+      const item = el("li", step.emphasis ? "timeline-step is-emphasis" : "timeline-step");
+      item.append(el("span", "timeline-date", step.date || "→"), el("strong", "timeline-label", step.label || ""));
+      timeline.append(item);
+    }
+    parent.append(timeline);
+
+    const point = el("section", "stage3-point-box");
+    point.append(createReadableParagraph(room.point.heading || "포인트"));
+    for (const paragraph of room.point.paragraphs || []) {
+      point.append(createReadableParagraph(paragraph));
+    }
+    parent.append(point);
+  }
+
+  function renderStage3ReadyRoom(room, parent) {
+    parent.append(createReadableParagraph(room.label || ""));
+    const contracts = el("div", "stage3-contract-grid");
+    for (const contract of room.contracts || []) {
+      contracts.append(el("span", "stage3-contract-chip", contract));
+    }
+    parent.append(contracts);
+
+    if (Array.isArray(room.sections) && room.sections.length > 0) {
+      for (const section of room.sections) {
+        const sectionBox = el("section", "stage3-section");
+        sectionBox.append(el("h4", "section-title", section.title || ""), createReadableParagraph(section.text || ""));
+        parent.append(sectionBox);
+      }
+      return;
+    }
+
+    const ready = el("section", "stage3-ready-box");
+    ready.append(createKicker("READY PAGE"), el("h4", "section-title", room.readyTitle || "상세 설명 준비 중"), createReadableParagraph(room.readyText || "상세 내용은 다음 업데이트에서 추가됩니다."));
+    parent.append(ready);
+  }
+
   function renderStage2ContractPage(parent, stage, info) {
     const page = info.page;
     parent.append(createKicker(page.title));
@@ -989,6 +1086,8 @@
     if (route.startsWith("#/stage2/contracts/")) return ROUTES.stage2Contracts;
     if (route === ROUTES.stage2Contracts || route === ROUTES.stage2Advice) return ROUTES.stage2Hub;
     if (route === ROUTES.stage2Hub) return ROUTES.menu;
+    if (route.startsWith("#/stage3/")) return ROUTES.stage3Hub;
+    if (route === ROUTES.stage3Hub) return ROUTES.menu;
     if (route.includes("/npc/")) return route.replace(/\/npc\/[^/]+$/, "");
     if (route.includes("/company/")) return ROUTES.stage0;
     return ROUTES.menu;
@@ -1010,10 +1109,15 @@
     return getStage("stage-2");
   }
 
+  function getStage3() {
+    return getStage("stage-3");
+  }
+
   function getStageDefaultRoute(stageId) {
     if (stageId === "stage-0") return ROUTES.stage0;
     if (stageId === "stage-1") return ROUTES.stage1Intro;
     if (stageId === "stage-2") return ROUTES.stage2Hub;
+    if (stageId === "stage-3") return ROUTES.stage3Hub;
     return null;
   }
 
@@ -1036,6 +1140,16 @@
     const pageId = contract.pages[pageIndex];
     const page = stage.pages.find((candidate) => candidate.id === pageId);
     return page ? { type: "contract-page", contract, page, pageIndex } : null;
+  }
+
+  function getStage3RouteInfo(route) {
+    const stage = getStage3();
+    if (!stage) return null;
+    if (route === ROUTES.stage3Hub) return { type: "hub" };
+    const match = route.match(/^#\/stage3\/([^/]+)$/);
+    if (!match) return null;
+    const room = stage.rooms.find((candidate) => candidate.id === match[1]);
+    return room ? { type: "room", room } : null;
   }
 
   function getCompany(companyId) {
