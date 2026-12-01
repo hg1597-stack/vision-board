@@ -52,7 +52,10 @@
 - `#/stage/1/todo` - 구조의 숲 해야 할 일
 - `#/stage/1/diagram` - 국고여객선펀드 인터랙티브 구조도
 - `#/stage/1/faq` - 구조의 숲 자주 하는 질문
-- `#/stage/2/{pageId}` - 금융계약 전 페이지형 화면
+- `#/stage2` - 금융계약 전 허브
+- `#/stage2/contracts` - 대표 계약서 목록
+- `#/stage2/contracts/{contractId}/{pageNumber}` - 계약서별 페이지
+- `#/stage2/advice` - 개별 자문 요청
 
 키보드:
 
@@ -75,7 +78,7 @@
 - `hsb-manual-read-stage-2-{pageId}`
 
 STAGE 1 체크리스트는 체크 여부만 저장합니다. 퀴즈, 점수, CLEAR 판정은 구현하지 않았습니다.
-STAGE 2는 계약 아이템 획득 상태와 페이지 읽음 상태만 저장합니다. 퀴즈, 점수, CLEAR 판정은 구현하지 않았습니다.
+STAGE 2는 별도 진행 상태를 저장하지 않습니다. 퀴즈, 체크리스트, 점수, CLEAR 판정은 구현하지 않았습니다.
 
 ## 본문 수정 및 암호화 절차
 
@@ -128,7 +131,7 @@ STAGE 2는 계약 아이템 획득 상태와 페이지 읽음 상태만 저장�
 
 현재 UI는 `stage-0`, `stage-1`, `stage-2`를 열도록 구현되어 있습니다. 다음 스테이지를 활성화하려면 `main.js`의 라우트 검증과 렌더링 대상을 확장한 뒤 `node tools/encrypt.mjs`를 실행합니다.
 STAGE 1처럼 탭형 스테이지를 추가하려면 `manual.stages[]`에 `tabs`, `intro`, `todos`, `diagram`, `faq` 같은 화면별 데이터를 추가하고, `main.js`에 해당 route renderer를 연결합니다. 구조도는 `diagram.nodes`, `diagram.edges`, `diagram.tourSteps`, `diagram.periods` 데이터를 읽어 SVG로 그립니다.
-STAGE 2처럼 페이지형 스테이지를 추가하려면 `manual.stages[]`에 `pages`, `contracts`, `diagrams` 데이터를 추가하고 `#/stage/{n}/{pageId}` 라우트를 연결합니다.
+STAGE 2처럼 허브형 페이지 스테이지를 추가하려면 `manual.stages[]`에 `pages`, `contracts` 데이터를 추가하고 `#/stage{n}` 및 하위 라우트를 연결합니다.
 
 ## 테스트 방법
 
@@ -136,6 +139,6 @@ STAGE 2처럼 페이지형 스테이지를 추가하려면 `manual.stages[]`에 
 - 오답 흐름: 허용되지 않은 아무 이름이나 입력합니다. `권한이 없습니다` 글리치 화면, CRT 전원 꺼짐 효과, 재부팅 버튼 표시까지 이어집니다.
 - 튜토리얼 마을: 메인 메뉴 → 스테이지 선택 → STAGE 0 → 회사 선택 → NPC 카드 선택 순서로 확인합니다.
 - 구조의 숲: 메인 메뉴 → 스테이지 선택 → STAGE 1에서 서문 페이지, 체크리스트, 구조도 단계 투어/시기 탭, FAQ를 확인합니다.
-- 금융계약 전: 메인 메뉴 → 스테이지 선택 → STAGE 2에서 좌측 목차/페이지 넘김, 계약 카드, 표, 업무 그리드, 도식, 경개계약 애니메이션, 실무 팁을 확인합니다.
+- 금융계약 전: 메인 메뉴 → 스테이지 선택 → STAGE 2에서 허브, 대표 계약서 목록, 계약서별 페이지 넘김, 표, 업무 그리드, 실무 팁, 개별 자문 요청을 확인합니다.
 - 뒤로 이동: `[◀ 뒤로]`, 브라우저 뒤로 가기, `Esc`를 각각 확인합니다.
 - 소리: 오른쪽 아래 `SOUND ON/OFF` 버튼으로 8비트 효과음을 음소거할 수 있습니다.
