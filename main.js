@@ -35,12 +35,15 @@
     stage1Todo: "#/stage/1/todo",
     stage1Diagram: "#/stage/1/diagram",
     stage1Faq: "#/stage/1/faq",
+    stage2: (pageId) => `#/stage/2/${pageId}`,
   };
   const STORAGE_KEYS = {
     lastPath: "hsb-manual-last-path",
     visitedStage: (stageId) => `hsb-manual-visited-stage-${stageId}`,
     visitedNpc: (npcId) => `hsb-manual-visited-npc-${npcId}`,
     checklist: (stageId, itemId) => `hsb-manual-check-${stageId}-${itemId}`,
+    stage2Item: (contractId) => `hsb-manual-item-stage-2-${contractId}`,
+    stage2Read: (pageId) => `hsb-manual-read-stage-2-${pageId}`,
   };
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -61,6 +64,9 @@
     showBondOption: false,
     activeNodeId: "",
     openFaqId: "",
+    novationSwapped: false,
+    stage2Toast: "",
+    stage2ToastTimer: 0,
   };
 
   function showView(name) {
@@ -269,13 +275,18 @@
     const normalized = route.startsWith("#/") ? route : `#/${String(route).replace(/^#?\/?/, "")}`;
     const stage0 = getStage("stage-0");
     const stage1 = getStage("stage-1");
-    if (!stage0 && !stage1) return normalized === ROUTES.menu || normalized === ROUTES.stages ? normalized : null;
+    const stage2 = getStage("stage-2");
+    if (!stage0 && !stage1 && !stage2) return normalized === ROUTES.menu || normalized === ROUTES.stages ? normalized : null;
 
     if (normalized === ROUTES.menu || normalized === ROUTES.stages || (stage0 && normalized === ROUTES.stage0)) {
       return normalized;
     }
 
     if (stage1 && getStage1TabFromRoute(normalized)) {
+      return normalized;
+    }
+
+    if (stage2 && getStage2PageFromRoute(normalized)) {
       return normalized;
     }
 
@@ -304,6 +315,7 @@
     else if (validRoute === ROUTES.stages) renderStageSelect();
     else if (validRoute === ROUTES.stage0) renderStage0();
     else if (validRoute.startsWith("#/stage/1/")) renderStage1(validRoute);
+    else if (validRoute.startsWith("#/stage/2/")) renderStage2(validRoute);
     else if (validRoute.includes("/npc/")) renderNpcRoute(validRoute);
     else renderCompanyRoute(validRoute);
 
@@ -771,11 +783,250 @@
     }
   }
 
+  function renderStage2(route) {
+    const stage = getStage2();
+    const page = getStage2PageFromRoute(route) || stage.pages[0];
+    const pageIndex = stage.pages.findIndex((candidate) => candidate.id === page.id);
+    safeSet(STORAGE_KEYS.visitedStage(stage.id), "1");
+    safeSet(STORAGE_KEYS.stage2Read(page.id), "1");
+    awardStage2ItemIfNeeded(stage, page);
+
+    const wrapper = createRouteLayout(`${stage.number} ${stage.title}`, ROUTES.stages);
+    wrapper.classList.add("stage2-panel");
+    wrapper.append(createStage2Inventory(stage), createStage2Pager(stage, page, pageIndex));
+    appViewShell.append(wrapper);
+  }
+
+  function createStage2Pager(stage, page, pageIndex) {
+    const layout = el("div", "stage2-layout");
+    layout.append(createStage2Toc(stage, page.id), createStage2Page(stage, page, pageIndex));
+    return layout;
+  }
+
+  function createStage2Toc(stage, activePageId) {
+    const toc = el("aside", "stage2-toc");
+    toc.append(createKicker("목차"));
+    const select = el("select", "stage2-select");
+    for (const page of stage.pages) {
+      const option = el("option", "", page.title);
+      option.value = page.id;
+      option.selected = page.id === activePageId;
+      select.append(option);
+    }
+    select.addEventListener("change", () => navigate(ROUTES.stage2(select.value)));
+    toc.append(select);
+    for (const page of stage.pages) {
+      const button = createActionButton(page.title, () => navigate(ROUTES.stage2(page.id)), "toc-button");
+      button.classList.toggle("is-active", page.id === activePageId);
+      toc.append(button);
+    }
+    return toc;
+  }
+
+  function createStage2Page(stage, page, pageIndex) {
+    const card = el("section", "reader-card stage2-page");
+    const header = el("div", "stage2-page-header");
+    header.append(createKicker(page.title));
+    if (page.difficulty) header.append(el("span", "difficulty-badge", `난이도 ${page.difficulty}`));
+    card.append(header);
+
+    if (page.kind === "intro") renderStage2Blocks(card, page.blocks);
+    else if (page.kind === "contract-list") renderStage2ContractList(card, stage);
+    else if (page.kind === "contract-summary") renderStage2ContractSummary(card, page);
+    else if (page.kind === "reasons") renderStage2Reasons(card, page);
+    else if (page.kind === "duties") renderStage2Duties(card, page);
+    else if (page.kind === "diagram") renderStage2DiagramPage(card, stage, page);
+    else if (page.kind === "novation") renderStage2Novation(card, page);
+    else if (page.kind === "mentor") renderStage2Mentor(card, page, false);
+    else if (page.kind === "final") renderStage2Mentor(card, page, true);
+
+    card.append(createStage2PageControls(stage, pageIndex));
+    if (state.stage2Toast) card.append(el("div", "stage2-toast", state.stage2Toast));
+    return card;
+  }
+
+  function renderStage2Blocks(parent, blocks = []) {
+    for (const block of blocks) {
+      parent.append(renderContentBlock(block));
+    }
+  }
+
+  function renderStage2ContractList(parent, stage) {
+    parent.append(createReadableParagraph(stage.pages.find((page) => page.id === "contracts")?.blocks?.[0]?.text || ""));
+    const grid = el("div", "contract-card-grid");
+    for (const contract of stage.contracts) {
+      const acquired = safeGet(STORAGE_KEYS.stage2Item(contract.id)) === "1";
+      const button = createActionButton("", () => navigate(ROUTES.stage2(contract.firstPageId)), "contract-item-card");
+      button.classList.toggle("is-locked", !acquired);
+      button.innerHTML = "";
+      button.append(el("span", "contract-icon", acquired ? contract.icon : "?"), el("strong", "contract-name", contract.name), el("span", "contract-subtitle", contract.subtitle));
+      grid.append(button);
+    }
+    parent.append(grid);
+  }
+
+  function renderStage2ContractSummary(parent, page) {
+    parent.append(createSummaryBox(page.summary), el("h3", "section-title", page.heading));
+    parent.append(createRichTable(page.table));
+    for (const paragraph of page.paragraphs || []) parent.append(createReadableParagraph(paragraph));
+  }
+
+  function renderStage2Reasons(parent, page) {
+    parent.append(el("h3", "section-title", page.heading));
+    const grid = el("div", "reason-card-grid");
+    for (const item of page.items || []) {
+      const card = el("article", item.asBubble ? "reason-card analogy-card" : "reason-card");
+      if (item.marker) card.append(el("span", "reason-marker", item.marker));
+      card.append(createReadableParagraph(item.text));
+      grid.append(card);
+    }
+    parent.append(grid);
+  }
+
+  function renderStage2Duties(parent, page) {
+    const heading = el("h3", "section-title", page.heading.replace(/\s*\([^)]*\)/g, ""));
+    parent.append(heading, createArticleBadges([page.articleBadge, ...(page.extraBadges || [])]));
+    if (page.intro) parent.append(createReadableParagraph(page.intro));
+    const grid = el("div", "duty-grid");
+    for (const item of page.items || []) {
+      const card = el("article", "duty-card");
+      card.append(el("span", "duty-icon", item.icon), el("strong", "duty-title", item.title), createReadableParagraph(item.text));
+      grid.append(card);
+    }
+    parent.append(grid);
+    for (const paragraph of page.paragraphs || []) parent.append(createReadableParagraph(paragraph));
+  }
+
+  function renderStage2DiagramPage(parent, stage, page) {
+    parent.append(el("h3", "section-title", page.heading));
+    parent.append(createStage2FlowDiagram(stage.diagrams[page.diagramId]));
+    parent.append(createNoteBox(page.note));
+  }
+
+  function renderStage2Novation(parent, page) {
+    parent.append(createSummaryBox(page.summary), el("h3", "section-title", page.heading));
+    const stage = el("div", state.novationSwapped ? "novation-stage is-swapped" : "novation-stage");
+    stage.append(el("div", "seat seat-a", "A"), el("div", "contract-paper", state.novationSwapped ? "A ↔ C" : "A ↔ B"), el("div", "seat seat-b", "B"), el("div", "seat seat-c", "C"));
+    const controls = el("div", "menu-actions");
+    controls.append(createActionButton("[자리 넘기기 ▶]", () => {
+      state.novationSwapped = true;
+      renderRoute(state.route);
+    }, "ghost-button"));
+    controls.append(createActionButton("[다시 보기]", () => {
+      state.novationSwapped = false;
+      renderRoute(state.route);
+    }, "ghost-button"));
+    parent.append(stage, createHint(page.example), controls);
+  }
+
+  function renderStage2Mentor(parent, page, isFinal) {
+    for (const block of page.blocks || []) {
+      const bubble = el("div", "mentor-bubble");
+      const avatar = el("div", "npc-avatar mentor-avatar");
+      avatar.innerHTML = createPixelAvatar("stage0-senior-mentor", "#ffe66d");
+      bubble.append(avatar, createReadableParagraph(block.text));
+      parent.append(bubble);
+    }
+    if (isFinal) parent.append(el("div", "end-stamp", "끝!"));
+  }
+
+  function createStage2PageControls(stage, pageIndex) {
+    const controls = el("div", "pager-controls");
+    const prev = createActionButton("[◀ 이전]", () => navigateStage2ByOffset(-1), "ghost-button");
+    const next = createActionButton("[다음 ▶]", () => navigateStage2ByOffset(1), "ghost-button");
+    prev.disabled = pageIndex <= 0;
+    next.disabled = pageIndex >= stage.pages.length - 1;
+    controls.append(prev, createPageDots(stage.pages.length, pageIndex), next);
+    return controls;
+  }
+
+  function navigateStage2ByOffset(offset) {
+    const stage = getStage2();
+    const page = getStage2PageFromRoute(state.route) || stage.pages[0];
+    const currentIndex = stage.pages.findIndex((candidate) => candidate.id === page.id);
+    const next = stage.pages[clamp(currentIndex + offset, 0, stage.pages.length - 1)];
+    navigate(ROUTES.stage2(next.id));
+  }
+
+  function createStage2Inventory(stage) {
+    const bar = el("div", "stage2-inventory");
+    bar.append(el("span", "inventory-label", "INVENTORY"));
+    for (const contract of stage.contracts || []) {
+      const acquired = safeGet(STORAGE_KEYS.stage2Item(contract.id)) === "1";
+      bar.append(el("span", acquired ? "inventory-slot is-filled" : "inventory-slot", acquired ? contract.icon : ""));
+    }
+    return bar;
+  }
+
+  function awardStage2ItemIfNeeded(stage, page) {
+    const contract = stage.contracts.find((item) => item.lastPageId === page.id);
+    if (!contract) return;
+    const key = STORAGE_KEYS.stage2Item(contract.id);
+    if (safeGet(key) === "1") return;
+    safeSet(key, "1");
+    showStage2Toast(`📜 ${contract.name} 획득!`);
+    playLevelUp();
+  }
+
+  function showStage2Toast(message) {
+    state.stage2Toast = message;
+    if (state.stage2ToastTimer) window.clearTimeout(state.stage2ToastTimer);
+    state.stage2ToastTimer = window.setTimeout(() => {
+      state.stage2Toast = "";
+      if (state.route.startsWith("#/stage/2/")) renderRoute(state.route);
+    }, 1800);
+  }
+
+  function createSummaryBox(text) {
+    const box = el("div", "summary-box");
+    box.append(createKicker("한 줄 요약"), createReadableParagraph(text));
+    return box;
+  }
+
+  function createArticleBadges(badges) {
+    const wrap = el("div", "article-badges");
+    for (const badge of badges.filter(Boolean)) wrap.append(el("span", "article-badge", badge));
+    return wrap;
+  }
+
+  function createRichTable(rows) {
+    const table = el("table", "contract-table");
+    rows.forEach((row, rowIndex) => {
+      const tr = el("tr");
+      row.forEach((cell) => {
+        const node = document.createElement(rowIndex === 0 ? "th" : "td");
+        appendRichText(node, cell);
+        tr.append(node);
+      });
+      table.append(tr);
+    });
+    return table;
+  }
+
+  function createNoteBox(text) {
+    const box = el("div", "note-box");
+    box.append(createKicker("💡 기억할 것"), createReadableParagraph(text));
+    return box;
+  }
+
+  function createStage2FlowDiagram(diagram) {
+    const wrap = el("div", `stage2-flow-diagram ${diagram.type}`);
+    wrap.addEventListener("click", () => wrap.classList.add("show-all"), { once: true });
+    const nodes = diagram.nodes || [];
+    const links = diagram.links || [];
+    if (diagram.type === "ship-operation") {
+      wrap.innerHTML = `<div class="flow-node investor">${escapeHtml(nodes[0])}</div><div class="flow-arrow">${escapeHtml(links[0])}</div><div class="flow-node sic">${escapeHtml(nodes[1])}</div><div class="flow-row"><div class="flow-node gmf">${escapeHtml(nodes[2])}<span>${escapeHtml(diagram.callout)}</span></div><div class="flow-link">${escapeHtml(links[1])}</div><div class="flow-node spc">${escapeHtml(nodes[3])}</div></div><div class="flow-row"><div class="flow-node bank">${escapeHtml(links[4])}</div><div class="flow-link">${escapeHtml(links[2])}</div><div class="flow-node charterer">${escapeHtml(nodes[4])}<small>${escapeHtml(links[3])}</small></div></div>`;
+    } else {
+      wrap.innerHTML = `<div class="flow-node sic">${escapeHtml(nodes[0])}<span>${escapeHtml(diagram.callout)}</span></div><div class="flow-row"><div class="flow-node gmf">${escapeHtml(nodes[1])}<span>${escapeHtml(links[2])}</span></div><div class="flow-node bank">${escapeHtml(nodes[2])}<span>${escapeHtml(links[3])}</span></div></div><div class="flow-doc">${escapeHtml(links[4])}</div><div class="flow-node account">${escapeHtml(nodes[3])}</div><div class="flow-node kdb">${escapeHtml(nodes[4])}<small>${escapeHtml(links[5])}</small></div>`;
+    }
+    return wrap;
+  }
+
   function createRouteLayout(title, backRoute) {
     const wrapper = createPanel("route-panel");
     const nav = el("div", "route-nav");
     nav.append(createActionButton("[◀ 뒤로]", () => goBack(backRoute), "back-button"));
-    nav.append(createActionButton("MAIN MENU", () => navigate(ROUTES.menu), "ghost-button"));
+    nav.append(createActionButton("[⌂ 메뉴]", () => navigate(ROUTES.menu), "ghost-button"));
     wrapper.append(nav, createTitle(title));
     return wrapper;
   }
@@ -795,6 +1046,7 @@
     if (route === ROUTES.stages) return ROUTES.menu;
     if (route === ROUTES.stage0) return ROUTES.stages;
     if (route.startsWith("#/stage/1/")) return ROUTES.stages;
+    if (route.startsWith("#/stage/2/")) return ROUTES.stages;
     if (route.includes("/npc/")) return route.replace(/\/npc\/[^/]+$/, "");
     if (route.includes("/company/")) return ROUTES.stage0;
     return ROUTES.menu;
@@ -812,15 +1064,27 @@
     return getStage("stage-1");
   }
 
+  function getStage2() {
+    return getStage("stage-2");
+  }
+
   function getStageDefaultRoute(stageId) {
     if (stageId === "stage-0") return ROUTES.stage0;
     if (stageId === "stage-1") return ROUTES.stage1Intro;
+    if (stageId === "stage-2") return ROUTES.stage2(getStage2()?.pages?.[0]?.id || "intro");
     return null;
   }
 
   function getStage1TabFromRoute(route) {
     const match = route.match(/^#\/stage\/1\/(intro|todo|diagram|faq)$/);
     return match ? match[1] : "";
+  }
+
+  function getStage2PageFromRoute(route) {
+    const match = route.match(/^#\/stage\/2\/([^/]+)$/);
+    if (!match) return null;
+    const stage = getStage2();
+    return stage?.pages?.find((page) => page.id === match[1]) || null;
   }
 
   function getCompany(companyId) {
@@ -1096,6 +1360,12 @@
       state.diagramStep = clamp(state.diagramStep + (event.key === "ArrowRight" ? 1 : -1), 0, stepCount - 1);
       event.preventDefault();
       renderRoute(state.route);
+      return;
+    }
+
+    if (state.route.startsWith("#/stage/2/") && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      event.preventDefault();
+      navigateStage2ByOffset(event.key === "ArrowRight" ? 1 : -1);
       return;
     }
 
