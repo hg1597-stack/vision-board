@@ -40,13 +40,14 @@
     stage2Advice: "#/stage2/advice",
     stage2Contract: (contractId, pageNumber) => `#/stage2/contracts/${contractId}/${pageNumber}`,
     stage3Hub: "#/stage3",
-    stage3Room: (roomId) => `#/stage3/${roomId}`,
+    stage3Room: (roomId, docId = "") => `#/stage3/${roomId}${docId ? `/${encodeURIComponent(docId)}` : ""}`,
   };
   const STORAGE_KEYS = {
     lastPath: "hsb-manual-last-path",
     visitedStage: (stageId) => `hsb-manual-visited-stage-${stageId}`,
     visitedNpc: (npcId) => `hsb-manual-visited-npc-${npcId}`,
     checklist: (stageId, itemId) => `hsb-manual-check-${stageId}-${itemId}`,
+    stage3Task: (floorId, docId, taskIndex) => `hsb-manual-stage3-task-${floorId}-${docId}-${taskIndex}`,
   };
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -67,6 +68,9 @@
     showBondOption: false,
     activeNodeId: "",
     openFaqId: "",
+    stage3TaskPages: {},
+    stage3Toast: "",
+    stage3OpenAi: null,
   };
 
   function showView(name) {
@@ -849,7 +853,7 @@
     const wrapper = createRouteLayout(`${stage.number} ${stage.title}`, getParentRoute(route));
     wrapper.classList.add("stage3-panel");
     if (info.type === "hub") renderStage3Map(stage, wrapper);
-    else renderStage3Room(stage, info.room, wrapper);
+    else renderStage3Room(stage, info.room, wrapper, info.docId);
     appViewShell.append(wrapper);
   }
 
@@ -881,7 +885,13 @@
     wrapper.append(card);
   }
 
-  function renderStage3Room(stage, room, wrapper) {
+  function renderStage3Room(stage, room, wrapper, docId = "") {
+    const floor = getStage3FloorForRoom(stage, room.id);
+    if (floor) {
+      renderStage3FloorRoom(stage, room, floor, docId, wrapper);
+      return;
+    }
+
     const card = el("section", "reader-card stage3-room-card");
     const zone = stage.dungeon.zones.find((item) => item.id === room.id) || {};
     card.append(createKicker(zone.floor || "ROOM"), el("h3", "manual-title stage3-room-title", `${room.icon || zone.icon || ""} ${room.title}`.trim()));
@@ -906,6 +916,201 @@
       point.append(createReadableParagraph(paragraph));
     }
     parent.append(point);
+  }
+
+  function renderStage3FloorRoom(stage, room, floor, docId, wrapper) {
+    const activeDoc = floor.docs.find((doc) => doc.id === docId) || floor.docs[0];
+    const card = el("section", `reader-card stage3-room-card stage3-floor-card stage3-theme-${floor.theme}`);
+    card.append(createStage3FloorNav(stage, floor), createStage3DocDoors(floor, activeDoc), createStage3DocDetail(floor, activeDoc));
+    if (state.stage3Toast) card.append(el("div", "stage3-copy-toast", state.stage3Toast));
+    wrapper.append(card);
+  }
+
+  function createStage3FloorNav(stage, floor) {
+    const nav = el("div", "stage3-floor-nav");
+    const breadcrumb = el("p", "stage3-breadcrumb", `${stage.number} > ${floor.id} ${floor.icon} ${floor.name}`);
+    const actions = el("div", "stage3-floor-actions");
+    actions.append(createActionButton("[던전 지도로]", () => navigate(ROUTES.stage3Hub), "ghost-button"));
+    const floors = stage.stage3Content.floors || [];
+    const currentIndex = floors.findIndex((item) => item.id === floor.id);
+    const upper = createActionButton("[◀ 윗층]", () => navigate(currentIndex > 0 ? ROUTES.stage3Room(floors[currentIndex - 1].routeId) : ROUTES.stage3Hub), "ghost-button");
+    upper.disabled = currentIndex <= 0;
+    upper.setAttribute("aria-label", "윗층으로 이동");
+    const lowerRoute = currentIndex >= 0 && currentIndex < floors.length - 1 ? ROUTES.stage3Room(floors[currentIndex + 1].routeId) : getStage3NextRoute(floor.id);
+    const lower = createActionButton("[아랫층 ▶]", () => navigate(lowerRoute), "ghost-button");
+    lower.setAttribute("aria-label", floor.id === "B2" ? "아랫층 B3 공사 중 페이지로 이동" : "아랫층으로 이동");
+    actions.append(upper, lower);
+    nav.append(breadcrumb, actions);
+    return nav;
+  }
+
+  function createStage3DocDoors(floor, activeDoc) {
+    const doors = el("div", floor.id === "B2" ? "stage3-doc-doors is-sequence" : "stage3-doc-doors");
+    floor.docs.forEach((doc, index) => {
+      const button = createActionButton("", () => navigate(ROUTES.stage3Room(floor.routeId, doc.id)), doc.id === activeDoc.id ? "stage3-doc-door is-active" : "stage3-doc-door");
+      button.setAttribute("aria-label", `${doc.id} ${doc.title} 문서 선택`);
+      button.innerHTML = "";
+      button.append(el("span", "stage3-doc-icon", doc.isSideRoom ? "🚪" : "📜"), el("strong", "stage3-doc-title", `${doc.id} ${doc.title}`));
+      if (doc.isSideRoom) button.append(el("span", "stage3-side-label", "곁방"));
+      doors.append(button);
+      if (floor.id === "B2" && index < floor.docs.length - 1) doors.append(el("span", "stage3-sequence-arrow", "→"));
+    });
+    return doors;
+  }
+
+  function createStage3DocDetail(floor, doc) {
+    const detail = el("article", "stage3-scroll-card");
+    detail.append(el("h3", "manual-title stage3-doc-heading", `${doc.id} ${doc.title}`));
+    const sections = doc.sections || {};
+    if (sections.what && sections.what.length) detail.append(createStage3WhatSection(doc, sections.what));
+    if (sections.tasks && sections.tasks.length) detail.append(createStage3TasksSection(floor, doc, sections.tasks));
+    if (sections.aiExamples && sections.aiExamples.length) detail.append(createStage3AiSection(floor, doc, sections.aiExamples));
+    if (sections.mistakes && sections.mistakes.length) detail.append(createStage3MistakesSection(floor, doc, sections.mistakes));
+    return detail;
+  }
+
+  function createStage3WhatSection(doc, paragraphs) {
+    const section = el("section", "stage3-doc-section is-open");
+    section.append(el("h4", "section-title", `📌 ${doc.title}란?`));
+    paragraphs.forEach((paragraph) => section.append(createReadableParagraph(paragraph)));
+    return section;
+  }
+
+  function createStage3TasksSection(floor, doc, tasks) {
+    const key = `${floor.id}-${doc.id}`;
+    const activeIndex = clamp(state.stage3TaskPages[key] || 0, 0, tasks.length - 1);
+    state.stage3TaskPages[key] = activeIndex;
+    const task = tasks[activeIndex];
+    const section = el("section", "stage3-doc-section");
+    section.append(el("h4", "section-title", "🛠 해야 할 일"));
+    const card = el("div", "stage3-task-card");
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.className = "stage3-task-check";
+    checkbox.checked = safeGet(STORAGE_KEYS.stage3Task(floor.id, doc.id, activeIndex)) === "1";
+    checkbox.addEventListener("change", () => safeSet(STORAGE_KEYS.stage3Task(floor.id, doc.id, activeIndex), checkbox.checked ? "1" : "0"));
+    const label = el("label", "stage3-task-title");
+    label.append(checkbox, el("span", "", task.title));
+    card.append(label);
+    if (task.promptExample) card.append(createStage3PromptBox("프롬프트 예시", task.promptExample));
+    if (task.footerNote) card.append(el("p", "stage3-task-note", task.footerNote));
+    if (task.followUpPromptExample) card.append(createStage3PromptBox(task.followUpLabel || "후속 프롬프트", task.followUpPromptExample));
+    const controls = el("div", "pager-controls");
+    const prev = createActionButton("[◀ 이전]", () => {
+      state.stage3TaskPages[key] = clamp(activeIndex - 1, 0, tasks.length - 1);
+      renderRoute(state.route);
+    }, "ghost-button");
+    const next = createActionButton("[다음 ▶]", () => {
+      state.stage3TaskPages[key] = clamp(activeIndex + 1, 0, tasks.length - 1);
+      renderRoute(state.route);
+    }, "ghost-button");
+    prev.disabled = activeIndex === 0;
+    next.disabled = activeIndex === tasks.length - 1;
+    controls.append(prev, el("span", "page-count", `${activeIndex + 1} / ${tasks.length}`), next);
+    section.append(card, controls);
+    return section;
+  }
+
+  function createStage3AiSection(floor, doc, examples) {
+    const section = el("section", "stage3-doc-section");
+    section.append(el("h4", "section-title", "🤖 AI 활용 예시"));
+    examples.forEach((example) => {
+      const details = el("details", "stage3-ai-accordion");
+      details.id = `stage3-ai-${floor.id}-${doc.id}-${example.no}`;
+      if (state.stage3OpenAi && state.stage3OpenAi.floorId === floor.id && state.stage3OpenAi.docId === doc.id && state.stage3OpenAi.no === example.no) {
+        details.open = true;
+      }
+      const summary = el("summary", "stage3-ai-summary", `${toCircledNumber(example.no)} ${example.title}`);
+      details.append(summary, createStage3PromptBox("프롬프트", example.prompt));
+      section.append(details);
+    });
+    return section;
+  }
+
+  function createStage3MistakesSection(floor, doc, mistakes) {
+    const section = el("section", "stage3-doc-section");
+    section.append(el("h4", "section-title", "💣 자주 하는(내가 한) 실수"));
+    mistakes.forEach((mistake, index) => {
+      const details = el("details", "trap-card");
+      const summary = el("summary", "trap-title", `💣 ${index + 1}. ${mistake.title}`);
+      const body = el("div", "trap-body");
+      body.append(createKicker("무슨 일이 있었나"), createStage3LinkedParagraph(mistake.body), createKicker("✅ 교훈"), createStage3LinkedParagraph(mistake.lesson));
+      details.append(summary, body);
+      section.append(details);
+    });
+    return section;
+  }
+
+  function createStage3PromptBox(label, prompt) {
+    const box = el("div", "stage3-prompt-box");
+    const header = el("div", "prompt-header");
+    const copy = createActionButton("[복사]", () => {
+      copyText(prompt);
+      showStage3Toast("복사됨!");
+    }, "copy-button");
+    copy.setAttribute("aria-label", `${label} 복사`);
+    header.append(el("strong", "", label), copy);
+    const code = el("pre", "prompt-code");
+    appendPromptText(code, prompt);
+    box.append(header, code);
+    return box;
+  }
+
+  function appendPromptText(parent, text) {
+    const pattern = /(\[[^\]]+\])/g;
+    String(text || "").split(pattern).forEach((part) => {
+      if (!part) return;
+      if (/^\[[^\]]+\]$/.test(part)) parent.append(el("mark", "prompt-placeholder", part));
+      else parent.append(document.createTextNode(part));
+    });
+  }
+
+  function createStage3LinkedParagraph(text) {
+    const paragraph = el("p", "manual-copy readable-copy");
+    const parts = String(text || "").split("(AI 팁 ②)");
+    parts.forEach((part, index) => {
+      appendRichText(paragraph, part);
+      if (index < parts.length - 1) {
+        const link = createActionButton("(AI 팁 ②)", () => {
+          state.stage3OpenAi = { floorId: "B2", docId: "2.2.1", no: 2 };
+          navigate(ROUTES.stage3Room("b2-vault", "2.2.1"));
+          window.setTimeout(() => {
+            const target = document.getElementById("stage3-ai-B2-2.2.1-2");
+            if (target) {
+              target.open = true;
+              target.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
+            }
+          }, 120);
+        }, "inline-link-button");
+        link.setAttribute("aria-label", "B2 AI 활용 예시 2번으로 이동");
+        paragraph.append(link);
+      }
+    });
+    return paragraph;
+  }
+
+  function showStage3Toast(message) {
+    const routeAtShow = state.route;
+    state.stage3Toast = message;
+    renderRoute(state.route);
+    window.setTimeout(() => {
+      state.stage3Toast = "";
+      if (state.route === routeAtShow) renderRoute(state.route);
+    }, 1100);
+  }
+
+  function toCircledNumber(number) {
+    return ["", "①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨"][number] || String(number);
+  }
+
+  function getStage3FloorForRoom(stage, roomId) {
+    return (stage.stage3Content && stage.stage3Content.floors || []).find((floor) => floor.routeId === roomId);
+  }
+
+  function getStage3NextRoute(floorId) {
+    if (floorId === "B1") return ROUTES.stage3Room("b2-vault");
+    if (floorId === "B2") return ROUTES.stage3Room("b3-chain");
+    return ROUTES.stage3Hub;
   }
 
   function renderStage3ReadyRoom(room, parent) {
@@ -1146,10 +1351,10 @@
     const stage = getStage3();
     if (!stage) return null;
     if (route === ROUTES.stage3Hub) return { type: "hub" };
-    const match = route.match(/^#\/stage3\/([^/]+)$/);
+    const match = route.match(/^#\/stage3\/([^/]+)(?:\/([^/]+))?$/);
     if (!match) return null;
     const room = stage.rooms.find((candidate) => candidate.id === match[1]);
-    return room ? { type: "room", room } : null;
+    return room ? { type: "room", room, docId: match[2] ? decodeURIComponent(match[2]) : "" } : null;
   }
 
   function getCompany(companyId) {
