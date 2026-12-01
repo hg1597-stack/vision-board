@@ -30,6 +30,7 @@
   const ROUTES = {
     menu: "#/menu",
     stages: "#/stages",
+    menuPage: (page) => `#/menu/${page}`,
     stage0: "#/stage/0",
     stage1Intro: "#/stage/1/intro",
     stage1Todo: "#/stage/1/todo",
@@ -40,10 +41,14 @@
     stage2Advice: "#/stage2/advice",
     stage2Contract: (contractId, pageNumber) => `#/stage2/contracts/${contractId}/${pageNumber}`,
     stage3Hub: "#/stage3",
+    stage4Hub: "#/stage4",
+    stage4Room: (roomId) => `#/stage4/${roomId}`,
     stage3Room: (roomId, docId = "") => `#/stage3/${roomId}${docId ? `/${encodeURIComponent(docId)}` : ""}`,
   };
   const STORAGE_KEYS = {
     lastPath: "hsb-manual-last-path",
+    menuPage: "hsb-manual-menu-page",
+    stage4Zone: (zoneId) => `hsb-manual-stage4-zone-${zoneId}`,
     visitedStage: (stageId) => `hsb-manual-visited-stage-${stageId}`,
     visitedNpc: (npcId) => `hsb-manual-visited-npc-${npcId}`,
     checklist: (stageId, itemId) => `hsb-manual-check-${stageId}-${itemId}`,
@@ -281,9 +286,17 @@
     const stage1 = getStage("stage-1");
     const stage2 = getStage("stage-2");
     const stage3 = getStage("stage-3");
-    if (!stage0 && !stage1 && !stage2 && !stage3) return normalized === ROUTES.menu || normalized === ROUTES.stages ? normalized : null;
+    const stage4 = getStage("stage-4");
+    if (normalized === ROUTES.stages) return ROUTES.menuPage(getSavedMenuPage());
+    const menuMatch = normalized.match(/^#\/menu\/([0-9]+)$/);
+    if (menuMatch) return Number(menuMatch[1]) >= 1 && Number(menuMatch[1]) <= getMenuPageCount() ? normalized : ROUTES.menuPage(getSavedMenuPage());
+    if (!stage0 && !stage1 && !stage2 && !stage3 && !stage4) return normalized === ROUTES.menu ? normalized : null;
 
-    if (normalized === ROUTES.menu || normalized === ROUTES.stages || (stage0 && normalized === ROUTES.stage0)) {
+    if (normalized === ROUTES.menu || (stage0 && normalized === ROUTES.stage0)) {
+      return normalized;
+    }
+
+    if (stage4 && getStage4RouteInfo(normalized)) {
       return normalized;
     }
 
@@ -321,11 +334,12 @@
 
     appViewShell.replaceChildren();
     if (validRoute === ROUTES.menu) renderMenu();
-    else if (validRoute === ROUTES.stages) renderStageSelect();
+    else if (validRoute.startsWith("#/menu/")) renderStageSelect(Number(validRoute.split("/")[2]));
     else if (validRoute === ROUTES.stage0) renderStage0();
     else if (validRoute.startsWith("#/stage/1/")) renderStage1(validRoute);
     else if (validRoute.startsWith("#/stage2")) renderStage2(validRoute);
     else if (validRoute.startsWith("#/stage3")) renderStage3(validRoute);
+    else if (validRoute.startsWith("#/stage4")) renderStage4(validRoute);
     else if (validRoute.includes("/npc/")) renderNpcRoute(validRoute);
     else renderCompanyRoute(validRoute);
 
@@ -344,7 +358,7 @@
 
     const actions = el("div", "menu-actions");
     actions.append(
-      createActionButton(state.manual.menu.stageSelectLabel || "스테이지 선택", () => navigate(ROUTES.stages)),
+      createActionButton(state.manual.menu.stageSelectLabel || "스테이지 선택", () => navigate(ROUTES.menuPage(getSavedMenuPage()))),
       createActionButton(state.manual.menu.startLabel || "튜토리얼 마을로 출항", () => navigate(ROUTES.stage0)),
     );
 
@@ -356,13 +370,31 @@
     appViewShell.append(card);
   }
 
-  function renderStageSelect() {
+  function getMenuPageCount() {
+    return Math.max(1, ...state.manual.stages.map((stage) => Number(stage.menuPage) || 1));
+  }
+
+  function getSavedMenuPage() {
+    const saved = Number(safeGet(STORAGE_KEYS.menuPage));
+    return Number.isInteger(saved) && saved >= 1 && saved <= getMenuPageCount() ? saved : 1;
+  }
+
+  function menuRouteForStage(stageId) {
+    const stage = getStage(stageId);
+    return ROUTES.menuPage((stage && Number(stage.menuPage)) || 1);
+  }
+
+  function renderStageSelect(page = 1) {
+    const pageCount = getMenuPageCount();
+    safeSet(STORAGE_KEYS.menuPage, String(page));
     const wrapper = createRouteLayout("스테이지 선택", ROUTES.menu);
+    wrapper.classList.add("menu-pager-panel");
     const grid = el("div", "stage-grid");
-    for (const stage of state.manual.stages) {
+    const stages = state.manual.stages.filter((stage) => (Number(stage.menuPage) || 1) === page);
+    for (const stage of stages) {
       const visited = safeGet(STORAGE_KEYS.visitedStage(stage.id)) === "1";
       const targetRoute = getStageDefaultRoute(stage.id);
-      const button = createActionButton("", () => navigate(targetRoute || ROUTES.stages), "stage-card");
+      const button = createActionButton("", () => navigate(targetRoute || ROUTES.menuPage(page)), "stage-card");
       button.disabled = !targetRoute;
       button.innerHTML = "";
       button.append(
@@ -373,15 +405,53 @@
       );
       grid.append(button);
     }
-    wrapper.append(grid);
+
+    const pager = el("nav", "menu-pager");
+    pager.setAttribute("aria-label", "스테이지 페이지");
+    const prev = createActionButton("[◀]", () => navigate(ROUTES.menuPage(page - 1), { replace: true }), "ghost-button");
+    prev.disabled = page <= 1;
+    prev.setAttribute("aria-label", "이전 스테이지 페이지");
+    const next = createActionButton("[▶]", () => navigate(ROUTES.menuPage(page + 1), { replace: true }), "ghost-button");
+    next.disabled = page >= pageCount;
+    next.setAttribute("aria-label", "다음 스테이지 페이지");
+    const indicator = el("span", "menu-page-indicator", `${page} / ${pageCount}`);
+    indicator.setAttribute("aria-live", "polite");
+    pager.append(prev, indicator, next);
+
+    wrapper.append(grid, pager);
+    attachMenuSwipe(wrapper, page, pageCount);
     appViewShell.append(wrapper);
+  }
+
+  function attachMenuSwipe(target, page, pageCount) {
+    let startX = 0;
+    let startY = 0;
+    target.addEventListener("touchstart", (event) => {
+      const touch = event.changedTouches[0];
+      startX = touch.clientX;
+      startY = touch.clientY;
+    }, { passive: true });
+    target.addEventListener("touchend", (event) => {
+      const touch = event.changedTouches[0];
+      const dx = touch.clientX - startX;
+      const dy = touch.clientY - startY;
+      if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      const nextPage = page + (dx < 0 ? 1 : -1);
+      const blockClick = (clickEvent) => {
+        clickEvent.stopPropagation();
+        clickEvent.preventDefault();
+      };
+      document.addEventListener("click", blockClick, true);
+      window.setTimeout(() => document.removeEventListener("click", blockClick, true), 450);
+      if (nextPage >= 1 && nextPage <= pageCount) navigate(ROUTES.menuPage(nextPage), { replace: true });
+    }, { passive: true });
   }
 
   function renderStage0() {
     const stage = getStage0();
     safeSet(STORAGE_KEYS.visitedStage(stage.id), "1");
 
-    const wrapper = createRouteLayout(`${stage.number} ${stage.title}`, ROUTES.stages);
+    const wrapper = createRouteLayout(`${stage.number} ${stage.title}`, menuRouteForStage("stage-0"));
     const intro = el("section", "village-intro");
     intro.append(createKicker("TUTORIAL VILLAGE"), createTitle(stage.subtitle || stage.title));
     for (const paragraph of stage.intro.paragraphs || []) {
@@ -475,7 +545,7 @@
     const activeTab = getStage1TabFromRoute(route) || "intro";
     safeSet(STORAGE_KEYS.visitedStage(stage.id), "1");
 
-    const wrapper = createRouteLayout(`${stage.number} ${stage.title}`, ROUTES.stages);
+    const wrapper = createRouteLayout(`${stage.number} ${stage.title}`, menuRouteForStage("stage-1"));
     wrapper.classList.add("stage1-panel");
     wrapper.append(createStage1Tabs(stage, activeTab));
 
@@ -857,6 +927,100 @@
     appViewShell.append(wrapper);
   }
 
+  function renderStage4(route) {
+    const stage = getStage4();
+    const info = getStage4RouteInfo(route) || getStage4RouteInfo(ROUTES.stage4Hub);
+    safeSet(STORAGE_KEYS.visitedStage(stage.id), "1");
+
+    const wrapper = createRouteLayout(`${stage.number} ${stage.title}`, getParentRoute(route));
+    wrapper.classList.add("stage3-panel", "stage4-panel");
+    if (info.type === "hub") renderStage4Harbor(stage, wrapper);
+    else if (info.room.kind === "timeline") renderStage4Entrance(stage, info.room, wrapper);
+    else renderStage4ZoneRoom(stage, info.room, wrapper);
+    appViewShell.append(wrapper);
+  }
+
+  function getStage4ClearedCount(stage) {
+    return stage.harbor.zones.filter((zone) => zone.kind === "zone" && safeGet(STORAGE_KEYS.stage4Zone(zone.id)) === "1").length;
+  }
+
+  function renderStage4Harbor(stage, wrapper) {
+    const harbor = stage.harbor;
+    const card = el("section", "reader-card stage4-harbor-card");
+    card.append(createKicker("HARBOR"), createReadableParagraph(harbor.intro));
+
+    const scene = el("div", "harbor-scene");
+    const entrance = harbor.zones.find((zone) => zone.kind === "entrance");
+    if (entrance) {
+      const board = createActionButton("", () => navigate(entrance.route), "harbor-board");
+      board.innerHTML = "";
+      board.append(el("span", "harbor-board-icon", entrance.icon), el("strong", "dungeon-title", `${entrance.floor}: ${entrance.title}`), el("span", "dungeon-label", `(${entrance.label})`));
+      scene.append(board);
+    }
+
+    const pier = el("ol", "harbor-pier");
+    const zones = harbor.zones.filter((zone) => zone.kind === "zone");
+    for (const zone of zones) {
+      const item = el("li", "harbor-slot");
+      const building = createActionButton("", () => navigate(zone.route), "harbor-building");
+      building.innerHTML = "";
+      const cleared = safeGet(STORAGE_KEYS.stage4Zone(zone.id)) === "1";
+      building.append(el("span", "harbor-roof"), el("span", "dungeon-floor", zone.floor), el("span", "harbor-building-icon", zone.icon), el("strong", "dungeon-title", zone.title));
+      const chips = el("span", "dungeon-contracts");
+      for (const contract of zone.contracts || []) chips.append(el("span", "dungeon-contract-chip", contract));
+      building.append(chips);
+      if (cleared) building.classList.add("is-cleared");
+      item.append(building);
+      pier.append(item);
+    }
+
+    const cleared = getStage4ClearedCount(stage);
+    const ship = el("div", cleared === zones.length ? "harbor-ship is-ready" : "harbor-ship");
+    ship.setAttribute("role", "img");
+    ship.setAttribute("aria-label", `여객선 ${cleared} / ${zones.length} 점등`);
+    const lights = el("span", "harbor-lights");
+    zones.forEach((_, index) => lights.append(el("span", index < cleared ? "harbor-light is-on" : "harbor-light")));
+    ship.append(el("span", "harbor-ship-icon", "🛳️"), lights);
+    if (cleared === zones.length) ship.append(el("strong", "harbor-finish", harbor.finishLabel));
+
+    scene.append(pier, ship, el("div", "harbor-sea"));
+    card.append(scene);
+    wrapper.append(card);
+  }
+
+  function renderStage4Entrance(stage, room, wrapper) {
+    const card = el("section", "reader-card stage3-room-card");
+    const zone = stage.harbor.zones.find((item) => item.id === room.id) || {};
+    card.append(createKicker(zone.floor || "ROOM"), el("h3", "manual-title stage3-room-title", `${room.icon || zone.icon || ""} ${room.title}`.trim()));
+    renderStage3Timeline(room, card);
+    wrapper.append(card);
+  }
+
+  function renderStage4ZoneRoom(stage, room, wrapper) {
+    safeSet(STORAGE_KEYS.stage4Zone(room.id), "1");
+    const card = el("section", "reader-card stage2-page stage2-wide-page floor-body-card");
+    const sequence = stage.harbor.zones.filter((zone) => zone.kind === "zone").map((zone) => zone.id);
+    const index = sequence.indexOf(room.id);
+
+    const nav = el("div", "floor-nav");
+    const actions = el("div", "floor-actions");
+    actions.append(createActionButton("[항구로]", () => navigate(ROUTES.stage4Hub), "ghost-button"));
+    const prev = createActionButton("[◀ 이전 구역]", () => navigate(ROUTES.stage4Room(sequence[index - 1])), "ghost-button");
+    prev.disabled = index <= 0;
+    const next = createActionButton("[다음 구역 ▶]", () => navigate(ROUTES.stage4Room(sequence[index + 1])), "ghost-button");
+    next.disabled = index < 0 || index >= sequence.length - 1;
+    actions.append(prev, next);
+    nav.append(el("p", "manual-kicker floor-breadcrumb", `${stage.number} > ${room.floor} ${room.icon} ${room.title.replace(/^Z\d\s*/, "")}`), actions);
+
+    const body = el("article", "floor-doc-body");
+    body.append(createKicker(`${room.icon} ${room.title}`), createArticleBadges(room.contracts || []));
+    const section = el("section", "doc-section");
+    section.append(el("h3", "section-title", room.readyTitle || "상세 설명 준비 중"), createReadableParagraph(room.readyText || ""));
+    body.append(section);
+    card.append(nav, body);
+    wrapper.append(card);
+  }
+
   function renderStage3Map(stage, wrapper) {
     const card = el("section", "reader-card stage3-map-card");
     card.append(createKicker("DUNGEON MAP"), createReadableParagraph(stage.dungeon.intro));
@@ -897,11 +1061,12 @@
     card.append(createKicker(zone.floor || "ROOM"), el("h3", "manual-title stage3-room-title", `${room.icon || zone.icon || ""} ${room.title}`.trim()));
     if (room.kind === "timeline") renderStage3Timeline(room, card);
     else renderStage3ReadyRoom(room, card);
+    if (room.link) card.append(createActionButton(room.link.label, () => navigate(room.link.route), "ghost-button portal-link"));
     wrapper.append(card);
   }
 
   function renderStage3Timeline(room, parent) {
-    parent.append(el("p", "stage3-example", room.example || ""));
+    if (room.example) parent.append(el("p", "stage3-example", room.example));
     const timeline = el("ol", "deal-timeline");
     for (const step of room.timeline.steps || []) {
       const item = el("li", step.emphasis ? "timeline-step is-emphasis" : "timeline-step");
@@ -910,6 +1075,7 @@
     }
     parent.append(timeline);
 
+    if (!room.point) return;
     const point = el("section", "stage3-point-box");
     point.append(createReadableParagraph(room.point.heading || "포인트"));
     for (const paragraph of room.point.paragraphs || []) {
@@ -1367,9 +1533,11 @@
 
   function getParentRoute(route) {
     if (!route || route === ROUTES.menu) return ROUTES.menu;
-    if (route === ROUTES.stages) return ROUTES.menu;
-    if (route === ROUTES.stage0) return ROUTES.stages;
-    if (route.startsWith("#/stage/1/")) return ROUTES.stages;
+    if (route === ROUTES.stages || route.startsWith("#/menu/")) return ROUTES.menu;
+    if (route === ROUTES.stage0) return menuRouteForStage("stage-0");
+    if (route.startsWith("#/stage/1/")) return menuRouteForStage("stage-1");
+    if (route.startsWith("#/stage4/")) return ROUTES.stage4Hub;
+    if (route === ROUTES.stage4Hub) return menuRouteForStage("stage-4");
     if (route.startsWith("#/stage2/contracts/")) return ROUTES.stage2Contracts;
     if (route === ROUTES.stage2Contracts || route === ROUTES.stage2Advice) return ROUTES.stage2Hub;
     if (route === ROUTES.stage2Hub) return ROUTES.menu;
@@ -1400,11 +1568,25 @@
     return getStage("stage-3");
   }
 
+  function getStage4() {
+    return getStage("stage-4");
+  }
+
+  function getStage4RouteInfo(route) {
+    const stage = getStage4();
+    if (!stage) return null;
+    if (route === ROUTES.stage4Hub) return { type: "hub" };
+    const match = route.match(/^#\/stage4\/([^/]+)$/);
+    const room = match && stage.rooms.find((candidate) => candidate.id === match[1]);
+    return room ? { type: "room", room } : null;
+  }
+
   function getStageDefaultRoute(stageId) {
     if (stageId === "stage-0") return ROUTES.stage0;
     if (stageId === "stage-1") return ROUTES.stage1Intro;
     if (stageId === "stage-2") return ROUTES.stage2Hub;
     if (stageId === "stage-3") return ROUTES.stage3Hub;
+    if (stageId === "stage-4") return ROUTES.stage4Hub;
     return null;
   }
 
@@ -1699,6 +1881,14 @@
       return;
     }
 
+    if (state.route.startsWith("#/menu/") && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      const page = Number(state.route.split("/")[2]);
+      const nextPage = page + (event.key === "ArrowRight" ? 1 : -1);
+      event.preventDefault();
+      if (nextPage >= 1 && nextPage <= getMenuPageCount()) navigate(ROUTES.menuPage(nextPage), { replace: true });
+      return;
+    }
+
     if (state.route === ROUTES.stage1Intro && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
       const pageCount = getStage1().intro.pages.length;
       state.stage1IntroPage = clamp(state.stage1IntroPage + (event.key === "ArrowRight" ? 1 : -1), 0, pageCount - 1);
@@ -1740,6 +1930,10 @@
   window.addEventListener("hashchange", () => {
     if (!state.unlocked) return;
     const target = getValidRoute(window.location.hash) || ROUTES.menu;
+    if (target !== window.location.hash) {
+      window.location.replace(target);
+      return;
+    }
     if (state.routeHistory[state.routeHistory.length - 1] === target) {
       state.routeHistory.pop();
     }
