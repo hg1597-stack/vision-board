@@ -923,6 +923,7 @@
     const card = el("section", "reader-card stage2-page stage2-wide-page floor-body-card");
     card.append(createStage3FloorNav(stage, floor), createStage3DocDoors(floor, activeDoc), createStage3DocDetail(floor, activeDoc));
     if (state.stage3Toast) card.append(el("div", "stage3-copy-toast", state.stage3Toast));
+    wrapper.classList.toggle("is-boss-room", floor.theme === "boss");
     wrapper.append(card);
   }
 
@@ -931,14 +932,15 @@
     const breadcrumb = el("p", "manual-kicker floor-breadcrumb", `${stage.number} > ${floor.id} ${floor.icon} ${floor.name}`);
     const actions = el("div", "floor-actions");
     actions.append(createActionButton("[던전 지도로]", () => navigate(ROUTES.stage3Hub), "ghost-button"));
-    const floors = stage.stage3Content.floors || [];
-    const currentIndex = floors.findIndex((item) => item.id === floor.id);
-    const upper = createActionButton("[◀ 윗층]", () => navigate(currentIndex > 0 ? ROUTES.stage3Room(floors[currentIndex - 1].routeId) : ROUTES.stage3Hub), "ghost-button");
+    const sequence = (stage.dungeon.zones || []).filter((zone) => zone.id !== "entrance").map((zone) => zone.id);
+    const currentIndex = sequence.indexOf(floor.routeId);
+    const upperRoute = currentIndex > 0 ? ROUTES.stage3Room(sequence[currentIndex - 1]) : ROUTES.stage3Hub;
+    const lowerRoute = currentIndex >= 0 && currentIndex < sequence.length - 1 ? ROUTES.stage3Room(sequence[currentIndex + 1]) : ROUTES.stage3Hub;
+    const upper = createActionButton("[◀ 윗층]", () => navigate(upperRoute), "ghost-button");
     upper.disabled = currentIndex <= 0;
     upper.setAttribute("aria-label", "윗층으로 이동");
-    const lowerRoute = currentIndex >= 0 && currentIndex < floors.length - 1 ? ROUTES.stage3Room(floors[currentIndex + 1].routeId) : getStage3NextRoute(floor.id);
     const lower = createActionButton("[아랫층 ▶]", () => navigate(lowerRoute), "ghost-button");
-    lower.setAttribute("aria-label", floor.id === "B2" ? "아랫층 B3 공사 중 페이지로 이동" : "아랫층으로 이동");
+    lower.setAttribute("aria-label", floor.id === "B2" ? "아랫층 B3 공사 중 페이지로 이동" : floor.id === "B4" ? "아랫층 출구 포탈로 이동" : "아랫층으로 이동");
     actions.append(upper, lower);
     nav.append(breadcrumb, actions);
     return nav;
@@ -951,7 +953,7 @@
       button.setAttribute("aria-label", `${doc.id} ${doc.title} 문서 선택`);
       button.innerHTML = "";
       button.setAttribute("aria-pressed", doc.id === activeDoc.id ? "true" : "false");
-      button.append(el("strong", "contract-name", `${doc.id} ${doc.title}`));
+      button.append(el("strong", "contract-name", `📜 ${doc.id} ${doc.title}`));
       if (doc.isSideRoom) button.append(el("span", "contract-subtitle", "곁방"));
       doors.append(button);
       if (floor.id === "B2" && index < floor.docs.length - 1) doors.append(el("span", "doc-tab-arrow", "→"));
@@ -961,20 +963,105 @@
 
   function createStage3DocDetail(floor, doc) {
     const detail = el("article", "floor-doc-body");
-    detail.append(createKicker(`${doc.id} ${doc.title}`));
-    const sections = doc.sections || {};
+    detail.append(createKicker(doc.pageTitle || `${doc.id} ${doc.title}`));
+    const pages = doc.pages && doc.pages.length ? doc.pages : [{ sections: doc.sections || {} }];
+    const key = `${floor.id}-${doc.id}-page`;
+    const pageIndex = clamp(state.stage3TaskPages[key] || 0, 0, pages.length - 1);
+    const sections = pages[pageIndex].sections || {};
     if (sections.what && sections.what.length) detail.append(createStage3WhatSection(doc, sections.what));
     if (sections.tasks && sections.tasks.length) detail.append(createStage3TasksSection(floor, doc, sections.tasks));
     if (sections.aiExamples && sections.aiExamples.length) detail.append(createStage3AiSection(floor, doc, sections.aiExamples));
     if (sections.mistakes && sections.mistakes.length) detail.append(createStage3MistakesSection(floor, doc, sections.mistakes));
+    if (pages.length > 1) {
+      const controls = el("div", "pager-controls");
+      const go = (offset) => {
+        state.stage3TaskPages[key] = clamp(pageIndex + offset, 0, pages.length - 1);
+        renderRoute(state.route);
+      };
+      const prev = createActionButton("[◀ 이전]", () => go(-1), "ghost-button");
+      const next = createActionButton("[다음 ▶]", () => go(1), "ghost-button");
+      prev.disabled = pageIndex === 0;
+      next.disabled = pageIndex === pages.length - 1;
+      controls.append(prev, createPageDots(pages.length, pageIndex), next);
+      detail.append(controls);
+    }
     return detail;
   }
 
   function createStage3WhatSection(doc, paragraphs) {
     const section = el("section", "doc-section");
     section.append(el("h3", "section-title", `📌 ${doc.title}란?`));
-    paragraphs.forEach((paragraph) => section.append(createReadableParagraph(paragraph)));
+    let list = null;
+    paragraphs.forEach((item) => {
+      if (typeof item === "string") {
+        list = null;
+        section.append(createReadableParagraph(item));
+        return;
+      }
+      if (!list) {
+        list = el("ul", "doc-bullets");
+        section.append(list);
+      }
+      list.append(createStage3BulletItem(item));
+    });
     return section;
+  }
+
+  function createStage3BulletItem(item) {
+    const li = el("li", "doc-bullet");
+    const text = el("p", "manual-copy readable-copy");
+    appendArticleText(text, item.text);
+    li.append(text);
+    if (item.children && item.children.length) {
+      const sub = el("ul", "doc-bullets doc-sub-bullets");
+      item.children.forEach((child) => {
+        const subItem = el("li", "doc-bullet doc-sub-bullet");
+        if (child.icon) subItem.append(createPixelIcon(child.icon));
+        const childText = el("p", "manual-copy readable-copy");
+        appendArticleText(childText, child.text);
+        subItem.append(childText);
+        sub.append(subItem);
+      });
+      li.append(sub);
+    }
+    return li;
+  }
+
+  function appendArticleText(parent, text) {
+    String(text || "").split(/(\(제\d+조\))/).forEach((part) => {
+      if (!part) return;
+      if (/^\(제\d+조\)$/.test(part)) parent.append(el("span", "article-badge", part));
+      else appendRichText(parent, part);
+    });
+  }
+
+  const PIXEL_ICONS = {
+    stop: ["..####..", ".######.", "########", "#oooooo#", "#oooooo#", "########", ".######.", "..####.."],
+    lock: ["..####..", ".#....#.", ".#....#.", "########", "########", "###oo###", "########", "########"],
+    return: ["..#.....", ".##.....", "#######.", ".##....#", "..#....#", "......##", "..#####.", "........"],
+  };
+
+  function createPixelIcon(name) {
+    const rows = PIXEL_ICONS[name] || [];
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 8 8");
+    svg.setAttribute("class", "pixel-icon");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("shape-rendering", "crispEdges");
+    rows.forEach((row, y) => {
+      [...row].forEach((cell, x) => {
+        if (cell === ".") return;
+        const rect = document.createElementNS(ns, "rect");
+        rect.setAttribute("x", x);
+        rect.setAttribute("y", y);
+        rect.setAttribute("width", 1);
+        rect.setAttribute("height", 1);
+        rect.setAttribute("class", cell === "o" ? "px-accent" : "px-main");
+        svg.append(rect);
+      });
+    });
+    return svg;
   }
 
   function createStage3TasksSection(floor, doc, tasks) {
@@ -1106,12 +1193,6 @@
 
   function getStage3FloorForRoom(stage, roomId) {
     return (stage.stage3Content && stage.stage3Content.floors || []).find((floor) => floor.routeId === roomId);
-  }
-
-  function getStage3NextRoute(floorId) {
-    if (floorId === "B1") return ROUTES.stage3Room("b2-vault");
-    if (floorId === "B2") return ROUTES.stage3Room("b3-chain");
-    return ROUTES.stage3Hub;
   }
 
   function renderStage3ReadyRoom(room, parent) {

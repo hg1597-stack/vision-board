@@ -1330,6 +1330,68 @@ button:focus-visible,
   font-size: 1.4rem;
 }
 
+.app-view:has(.stage3-panel.is-boss-room) {
+  background: radial-gradient(ellipse at 50% 0%, rgba(255, 51, 88, 0.12), transparent 70%);
+}
+
+.doc-bullets {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.doc-bullet {
+  position: relative;
+  padding-left: 1.4em;
+}
+
+.doc-bullet::before {
+  position: absolute;
+  top: 0.55em;
+  left: 0.2em;
+  width: 0.45em;
+  height: 0.45em;
+  background: var(--neon);
+  content: "";
+}
+
+.doc-bullet > .doc-bullets {
+  margin-top: 12px;
+}
+
+.doc-sub-bullet {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding-left: 0.4em;
+}
+
+.doc-sub-bullet::before {
+  display: none;
+}
+
+.doc-sub-bullet .manual-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.pixel-icon {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: 0.35em;
+}
+
+.pixel-icon .px-main {
+  fill: var(--gold);
+}
+
+.pixel-icon .px-accent {
+  fill: var(--ink);
+}
+
 .doc-section {
   display: grid;
   gap: 12px;
@@ -1793,4 +1855,11 @@ button:focus-visible,
   .screen.glitching::before {
     opacity: 0.45;
   }
+}
+
+.doc-bullet .article-badge {
+  display: inline-block;
+  margin: 0 2px 0 4px;
+  line-height: 1.3;
+  vertical-align: baseline;
 }
