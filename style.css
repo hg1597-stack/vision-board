@@ -716,20 +716,8 @@ button:focus-visible,
 }
 
 .readable-copy strong {
-  position: relative;
-  z-index: 0;
   font-weight: 850;
-}
-
-.readable-copy strong::after {
-  position: absolute;
-  right: -0.08em;
-  bottom: 0.08em;
-  left: -0.08em;
-  z-index: -1;
-  height: 0.48em;
-  background: rgba(255, 230, 109, 0.45);
-  content: "";
+  background: linear-gradient(transparent 60%, rgba(255, 230, 109, 0.3) 60%);
 }
 
 .prompt-box {
@@ -1288,206 +1276,109 @@ button:focus-visible,
   border-left-color: var(--gold);
 }
 
-.stage3-floor-card {
-  position: relative;
+.floor-body-card {
+  overflow: hidden;
 }
 
-.stage3-theme-root {
-  background:
-    radial-gradient(circle at 16% 90%, rgba(84, 170, 143, 0.24), transparent 18%),
-    linear-gradient(135deg, rgba(22, 38, 42, 0.96), rgba(7, 21, 39, 0.92));
-}
-
-.stage3-theme-root::before,
-.stage3-theme-vault::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0.34;
-}
-
-.stage3-theme-root::before {
-  background:
-    linear-gradient(90deg, transparent 6%, rgba(129, 255, 116, 0.22) 7%, transparent 9%),
-    linear-gradient(120deg, transparent 70%, rgba(129, 255, 116, 0.18) 72%, transparent 75%);
-}
-
-.stage3-theme-vault {
-  background:
-    radial-gradient(circle at 82% 18%, rgba(255, 230, 109, 0.26), transparent 15%),
-    linear-gradient(135deg, rgba(42, 28, 8, 0.96), rgba(7, 21, 39, 0.92));
-}
-
-.stage3-theme-vault::before {
-  background:
-    radial-gradient(circle at 82% 20%, transparent 0 34px, rgba(255, 230, 109, 0.28) 35px 40px, transparent 41px),
-    radial-gradient(circle at 14% 82%, rgba(255, 230, 109, 0.2) 0 4px, transparent 5px),
-    radial-gradient(circle at 20% 84%, rgba(255, 230, 109, 0.2) 0 4px, transparent 5px);
-}
-
-.stage3-floor-nav,
-.stage3-doc-doors,
-.stage3-scroll-card {
-  position: relative;
-  z-index: 1;
-}
-
-.stage3-floor-nav {
+.floor-nav,
+.floor-doc-body {
   display: grid;
+  gap: 22px;
+}
+
+.floor-nav {
   gap: 12px;
-  margin-bottom: 18px;
 }
 
-.stage3-breadcrumb {
+.floor-breadcrumb {
   margin: 0;
-  color: var(--neon);
-  font-family: var(--pixel-font);
 }
 
-.stage3-floor-actions {
+.floor-actions,
+.doc-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
 }
 
-.stage3-doc-doors {
-  display: flex;
-  gap: 12px;
+.doc-tabs {
   align-items: stretch;
-  margin-bottom: 18px;
-  overflow-x: auto;
-  padding-bottom: 6px;
 }
 
-.stage3-doc-doors.is-sequence {
+.doc-tabs.is-sequence {
   align-items: center;
 }
 
-.stage3-doc-door {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 10px;
-  align-items: center;
-  min-width: 240px;
-  padding: 14px;
+.doc-tab {
+  min-width: 220px;
+  min-height: 0;
   text-align: left;
-  color: var(--white);
-  background: rgba(2, 4, 10, 0.58);
-  border: 4px solid rgba(255, 248, 215, 0.26);
-  box-shadow: 5px 5px 0 var(--shadow);
+  cursor: pointer;
 }
 
-.stage3-doc-door.is-active {
+.doc-tab:hover,
+.doc-tab.is-active {
   border-color: var(--gold);
-  background: rgba(255, 230, 109, 0.16);
 }
 
-.stage3-doc-icon {
-  font-size: 1.6rem;
+.doc-tab.is-active {
+  box-shadow: 6px 6px 0 var(--shadow), inset 0 0 0 2px var(--gold);
 }
 
-.stage3-doc-title {
-  color: var(--gold);
-  line-height: 1.35;
-}
-
-.stage3-side-label {
-  grid-column: 1 / -1;
-  width: max-content;
-  padding: 3px 7px;
-  color: var(--ink);
-  background: var(--neon);
-  font-family: var(--pixel-font);
-  font-size: 0.78rem;
-}
-
-.stage3-sequence-arrow {
+.doc-tab-arrow {
   color: var(--neon);
-  font-family: var(--pixel-font);
-  font-size: 1.6rem;
+  font-size: 1.4rem;
 }
 
-.stage3-scroll-card {
-  display: grid;
-  gap: 18px;
-  padding: clamp(16px, 3vw, 24px);
-  color: #271b0a;
-  background:
-    linear-gradient(90deg, rgba(120, 71, 20, 0.16), transparent 12%, transparent 88%, rgba(120, 71, 20, 0.16)),
-    #fff0bd;
-  border: 5px solid #7d4a19;
-  box-shadow: inset 0 0 20px rgba(125, 74, 25, 0.2), 8px 8px 0 var(--shadow);
-}
-
-.stage3-doc-heading {
-  color: #4b2b0d;
-  font-size: clamp(1.45rem, 4vw, 2.4rem);
-}
-
-.stage3-doc-section {
+.doc-section {
   display: grid;
   gap: 12px;
-  padding-top: 12px;
-  border-top: 3px dashed rgba(125, 74, 25, 0.35);
 }
 
-.stage3-doc-section .section-title {
-  color: #4b2b0d;
+.doc-section .section-title {
+  margin: 0;
 }
 
-.stage3-task-card,
-.trap-card,
-.stage3-ai-accordion {
-  color: #271b0a;
-  background: rgba(255, 248, 215, 0.72);
-  border: 3px solid rgba(125, 74, 25, 0.45);
-}
-
-.stage3-task-card {
-  display: grid;
-  gap: 12px;
-  padding: 16px;
-}
-
-.stage3-task-title {
+.doc-task-title {
   display: grid;
   grid-template-columns: auto 1fr;
   gap: 10px;
   align-items: start;
+  color: var(--gold);
   font-weight: 800;
 }
 
-.stage3-task-check {
+.doc-task-check {
   width: 22px;
   height: 22px;
   accent-color: var(--neon);
 }
 
-.stage3-task-note {
+.doc-task-note {
   margin: 0;
-  color: #5f3b12;
-  font-family: var(--pixel-font);
-  font-size: 0.9rem;
+  color: var(--neon);
 }
 
-.stage3-prompt-box {
-  display: grid;
+.doc-accordion {
   gap: 0;
-  border: 3px solid rgba(7, 21, 39, 0.45);
-  background: #071527;
+  padding: 0;
 }
 
-.stage3-prompt-box .prompt-header {
-  padding: 8px 10px;
-  color: var(--white);
-  background: rgba(255, 255, 255, 0.1);
+.doc-accordion-title {
+  padding: 14px 18px;
+  color: var(--gold);
+  cursor: pointer;
+  line-height: 1.5;
 }
 
-.stage3-prompt-box .prompt-code {
-  margin: 0;
-  color: var(--white);
-  white-space: pre-wrap;
+.doc-accordion > .prompt-box,
+.doc-accordion > .trap-body {
+  margin: 0 18px 18px;
+}
+
+.trap-body {
+  display: grid;
+  gap: 8px;
 }
 
 .prompt-placeholder {
@@ -1495,39 +1386,17 @@ button:focus-visible,
   background: var(--neon);
 }
 
-.stage3-ai-accordion {
-  padding: 0;
-}
-
-.stage3-ai-summary,
-.trap-title {
-  cursor: pointer;
-  padding: 14px;
-  color: #4b2b0d;
-  font-family: var(--pixel-font);
-}
-
-.stage3-ai-accordion[open],
-.trap-card[open] {
-  box-shadow: 4px 4px 0 rgba(125, 74, 25, 0.28);
-}
-
-.trap-body {
-  display: grid;
-  gap: 8px;
-  padding: 0 14px 14px;
-}
-
 .inline-link-button {
   display: inline;
   min-height: 0;
   margin: 0 2px;
   padding: 0;
-  color: #0057d9;
+  color: #4fe7ff;
   background: transparent;
   border: 0;
   box-shadow: none;
   text-decoration: underline;
+  cursor: pointer;
 }
 
 .stage3-copy-toast {
@@ -1885,17 +1754,14 @@ button:focus-visible,
     grid-template-columns: 1fr;
   }
 
-  .stage3-doc-door {
-    min-width: 220px;
+  .doc-tab {
+    min-width: 0;
+    width: 100%;
   }
 
-  .stage3-floor-actions {
+  .floor-actions {
     display: grid;
     grid-template-columns: 1fr;
-  }
-
-  .stage3-scroll-card {
-    padding: 14px;
   }
 
   .stage3-copy-toast {

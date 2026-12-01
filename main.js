@@ -920,16 +920,16 @@
 
   function renderStage3FloorRoom(stage, room, floor, docId, wrapper) {
     const activeDoc = floor.docs.find((doc) => doc.id === docId) || floor.docs[0];
-    const card = el("section", `reader-card stage3-room-card stage3-floor-card stage3-theme-${floor.theme}`);
+    const card = el("section", "reader-card stage2-page stage2-wide-page floor-body-card");
     card.append(createStage3FloorNav(stage, floor), createStage3DocDoors(floor, activeDoc), createStage3DocDetail(floor, activeDoc));
     if (state.stage3Toast) card.append(el("div", "stage3-copy-toast", state.stage3Toast));
     wrapper.append(card);
   }
 
   function createStage3FloorNav(stage, floor) {
-    const nav = el("div", "stage3-floor-nav");
-    const breadcrumb = el("p", "stage3-breadcrumb", `${stage.number} > ${floor.id} ${floor.icon} ${floor.name}`);
-    const actions = el("div", "stage3-floor-actions");
+    const nav = el("div", "floor-nav");
+    const breadcrumb = el("p", "manual-kicker floor-breadcrumb", `${stage.number} > ${floor.id} ${floor.icon} ${floor.name}`);
+    const actions = el("div", "floor-actions");
     actions.append(createActionButton("[던전 지도로]", () => navigate(ROUTES.stage3Hub), "ghost-button"));
     const floors = stage.stage3Content.floors || [];
     const currentIndex = floors.findIndex((item) => item.id === floor.id);
@@ -945,22 +945,23 @@
   }
 
   function createStage3DocDoors(floor, activeDoc) {
-    const doors = el("div", floor.id === "B2" ? "stage3-doc-doors is-sequence" : "stage3-doc-doors");
+    const doors = el("div", floor.id === "B2" ? "doc-tabs is-sequence" : "doc-tabs");
     floor.docs.forEach((doc, index) => {
-      const button = createActionButton("", () => navigate(ROUTES.stage3Room(floor.routeId, doc.id)), doc.id === activeDoc.id ? "stage3-doc-door is-active" : "stage3-doc-door");
+      const button = createActionButton("", () => navigate(ROUTES.stage3Room(floor.routeId, doc.id)), doc.id === activeDoc.id ? "contract-item-card doc-tab is-active" : "contract-item-card doc-tab");
       button.setAttribute("aria-label", `${doc.id} ${doc.title} 문서 선택`);
       button.innerHTML = "";
-      button.append(el("span", "stage3-doc-icon", doc.isSideRoom ? "🚪" : "📜"), el("strong", "stage3-doc-title", `${doc.id} ${doc.title}`));
-      if (doc.isSideRoom) button.append(el("span", "stage3-side-label", "곁방"));
+      button.setAttribute("aria-pressed", doc.id === activeDoc.id ? "true" : "false");
+      button.append(el("strong", "contract-name", `${doc.id} ${doc.title}`));
+      if (doc.isSideRoom) button.append(el("span", "contract-subtitle", "곁방"));
       doors.append(button);
-      if (floor.id === "B2" && index < floor.docs.length - 1) doors.append(el("span", "stage3-sequence-arrow", "→"));
+      if (floor.id === "B2" && index < floor.docs.length - 1) doors.append(el("span", "doc-tab-arrow", "→"));
     });
     return doors;
   }
 
   function createStage3DocDetail(floor, doc) {
-    const detail = el("article", "stage3-scroll-card");
-    detail.append(el("h3", "manual-title stage3-doc-heading", `${doc.id} ${doc.title}`));
+    const detail = el("article", "floor-doc-body");
+    detail.append(createKicker(`${doc.id} ${doc.title}`));
     const sections = doc.sections || {};
     if (sections.what && sections.what.length) detail.append(createStage3WhatSection(doc, sections.what));
     if (sections.tasks && sections.tasks.length) detail.append(createStage3TasksSection(floor, doc, sections.tasks));
@@ -970,8 +971,8 @@
   }
 
   function createStage3WhatSection(doc, paragraphs) {
-    const section = el("section", "stage3-doc-section is-open");
-    section.append(el("h4", "section-title", `📌 ${doc.title}란?`));
+    const section = el("section", "doc-section");
+    section.append(el("h3", "section-title", `📌 ${doc.title}란?`));
     paragraphs.forEach((paragraph) => section.append(createReadableParagraph(paragraph)));
     return section;
   }
@@ -981,19 +982,19 @@
     const activeIndex = clamp(state.stage3TaskPages[key] || 0, 0, tasks.length - 1);
     state.stage3TaskPages[key] = activeIndex;
     const task = tasks[activeIndex];
-    const section = el("section", "stage3-doc-section");
-    section.append(el("h4", "section-title", "🛠 해야 할 일"));
-    const card = el("div", "stage3-task-card");
+    const section = el("section", "doc-section");
+    section.append(el("h3", "section-title", "🛠 해야 할 일"));
+    const card = el("div", "duty-card doc-task-card");
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
-    checkbox.className = "stage3-task-check";
+    checkbox.className = "doc-task-check";
     checkbox.checked = safeGet(STORAGE_KEYS.stage3Task(floor.id, doc.id, activeIndex)) === "1";
     checkbox.addEventListener("change", () => safeSet(STORAGE_KEYS.stage3Task(floor.id, doc.id, activeIndex), checkbox.checked ? "1" : "0"));
-    const label = el("label", "stage3-task-title");
+    const label = el("label", "doc-task-title");
     label.append(checkbox, el("span", "", task.title));
     card.append(label);
     if (task.promptExample) card.append(createStage3PromptBox("프롬프트 예시", task.promptExample));
-    if (task.footerNote) card.append(el("p", "stage3-task-note", task.footerNote));
+    if (task.footerNote) card.append(el("p", "doc-task-note manual-copy readable-copy", task.footerNote));
     if (task.followUpPromptExample) card.append(createStage3PromptBox(task.followUpLabel || "후속 프롬프트", task.followUpPromptExample));
     const controls = el("div", "pager-controls");
     const prev = createActionButton("[◀ 이전]", () => {
@@ -1012,15 +1013,15 @@
   }
 
   function createStage3AiSection(floor, doc, examples) {
-    const section = el("section", "stage3-doc-section");
-    section.append(el("h4", "section-title", "🤖 AI 활용 예시"));
+    const section = el("section", "doc-section");
+    section.append(el("h3", "section-title", "🤖 AI 활용 예시"));
     examples.forEach((example) => {
-      const details = el("details", "stage3-ai-accordion");
+      const details = el("details", "reason-card doc-accordion");
       details.id = `stage3-ai-${floor.id}-${doc.id}-${example.no}`;
       if (state.stage3OpenAi && state.stage3OpenAi.floorId === floor.id && state.stage3OpenAi.docId === doc.id && state.stage3OpenAi.no === example.no) {
         details.open = true;
       }
-      const summary = el("summary", "stage3-ai-summary", `${toCircledNumber(example.no)} ${example.title}`);
+      const summary = el("summary", "doc-accordion-title", `${toCircledNumber(example.no)} ${example.title}`);
       details.append(summary, createStage3PromptBox("프롬프트", example.prompt));
       section.append(details);
     });
@@ -1028,11 +1029,11 @@
   }
 
   function createStage3MistakesSection(floor, doc, mistakes) {
-    const section = el("section", "stage3-doc-section");
-    section.append(el("h4", "section-title", "💣 자주 하는(내가 한) 실수"));
+    const section = el("section", "doc-section");
+    section.append(el("h3", "section-title", "💣 자주 하는(내가 한) 실수"));
     mistakes.forEach((mistake, index) => {
-      const details = el("details", "trap-card");
-      const summary = el("summary", "trap-title", `💣 ${index + 1}. ${mistake.title}`);
+      const details = el("details", "reason-card doc-accordion trap-card");
+      const summary = el("summary", "doc-accordion-title", `💣 ${index + 1}. ${mistake.title}`);
       const body = el("div", "trap-body");
       body.append(createKicker("무슨 일이 있었나"), createStage3LinkedParagraph(mistake.body), createKicker("✅ 교훈"), createStage3LinkedParagraph(mistake.lesson));
       details.append(summary, body);
@@ -1042,7 +1043,7 @@
   }
 
   function createStage3PromptBox(label, prompt) {
-    const box = el("div", "stage3-prompt-box");
+    const box = el("div", "prompt-box");
     const header = el("div", "prompt-header");
     const copy = createActionButton("[복사]", () => {
       copyText(prompt);
