@@ -1631,7 +1631,8 @@
 
   // Single source of truth for route hierarchy. null means "menu root": back asks to return to boot/lock.
   const ROUTE_PARENT_RULES = [
-    [(r) => r === ROUTES.menu || r === ROUTES.stages || r.startsWith("#/menu/"), () => null],
+    [(r) => r === ROUTES.menu, () => null],
+    [(r) => r === ROUTES.stages || r.startsWith("#/menu/"), () => ROUTES.menu],
     [(r) => r === ROUTES.stage0, () => menuRouteForStage("stage-0")],
     [(r) => r.startsWith("#/stage/1/"), () => menuRouteForStage("stage-1")],
     [(r) => r.startsWith("#/stage4/") && r !== ROUTES.stage4Hub, () => ROUTES.stage4Hub],
