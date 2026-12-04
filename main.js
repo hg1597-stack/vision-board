@@ -43,6 +43,7 @@
     stage3Hub: "#/stage3",
     stage4Hub: "#/stage4",
     stage4Room: (roomId, itemNo = "") => `#/stage4/${roomId}${itemNo ? `/${itemNo}` : ""}`,
+    stage3B3: (docId, page = 1) => `#/stage3/b3/${encodeURIComponent(docId)}/${page}`,
     stage3Room: (roomId, docId = "") => `#/stage3/${roomId}${docId ? `/${encodeURIComponent(docId)}` : ""}`,
   };
   const STORAGE_KEYS = {
@@ -79,6 +80,7 @@
     stage3TaskPages: {},
     stage3Toast: "",
     stage3OpenAi: null,
+    stage3RoutePage: 0,
   };
 
   function showView(name) {
@@ -929,7 +931,7 @@
     const wrapper = createRouteLayout(`${stage.number} ${stage.title}`);
     wrapper.classList.add("stage3-panel");
     if (info.type === "hub") renderStage3Map(stage, wrapper);
-    else renderStage3Room(stage, info.room, wrapper, info.docId);
+    else renderStage3Room(stage, info.room, wrapper, info.docId, info.page);
     appViewShell.append(wrapper);
   }
 
@@ -1138,9 +1140,26 @@
         el("span", "dungeon-label", zone.label || ""),
       );
       const contracts = el("span", "dungeon-contracts");
-      for (const contract of zone.contracts || []) {
-        contracts.append(el("span", "dungeon-contract-chip", contract));
-      }
+      (zone.contracts || []).forEach((contract, index) => {
+        const chipRoute = zone.contractRoutes && zone.contractRoutes[index];
+        const chip = el("span", "dungeon-contract-chip", contract);
+        if (chipRoute) {
+          chip.classList.add("is-link");
+          chip.setAttribute("role", "link");
+          chip.tabIndex = 0;
+          chip.addEventListener("click", (event) => {
+            event.stopPropagation();
+            navigate(chipRoute);
+          });
+          chip.addEventListener("keydown", (event) => {
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            event.stopPropagation();
+            navigate(chipRoute);
+          });
+        }
+        contracts.append(chip);
+      });
       copy.append(contracts);
       zoneButton.append(icon, copy);
       map.append(zoneButton);
@@ -1150,10 +1169,10 @@
     wrapper.append(card);
   }
 
-  function renderStage3Room(stage, room, wrapper, docId = "") {
+  function renderStage3Room(stage, room, wrapper, docId = "", page = 0) {
     const floor = getStage3FloorForRoom(stage, room.id);
     if (floor) {
-      renderStage3FloorRoom(stage, room, floor, docId, wrapper);
+      renderStage3FloorRoom(stage, room, floor, docId, wrapper, page);
       return;
     }
 
@@ -1186,12 +1205,14 @@
     parent.append(point);
   }
 
-  function renderStage3FloorRoom(stage, room, floor, docId, wrapper) {
+  function renderStage3FloorRoom(stage, room, floor, docId, wrapper, page = 0) {
     const activeDoc = floor.docs.find((doc) => doc.id === docId) || floor.docs[0];
+    state.stage3RoutePage = page ? page - 1 : 0;
     const card = el("section", "reader-card stage2-page stage2-wide-page floor-body-card");
     card.append(createStage3FloorNav(stage, floor), createStage3DocDoors(floor, activeDoc), createStage3DocDetail(floor, activeDoc));
     if (state.stage3Toast) card.append(el("div", "stage3-copy-toast", state.stage3Toast));
     wrapper.classList.toggle("is-boss-room", floor.theme === "boss");
+    wrapper.classList.toggle("is-chain-room", floor.theme === "chain");
     wrapper.append(card);
   }
 
@@ -1202,29 +1223,31 @@
     actions.append(createActionButton("[던전 지도로]", () => navigate(ROUTES.stage3Hub), "ghost-button"));
     const sequence = (stage.dungeon.zones || []).filter((zone) => zone.id !== "entrance").map((zone) => zone.id);
     const currentIndex = sequence.indexOf(floor.routeId);
-    const upperRoute = currentIndex > 0 ? ROUTES.stage3Room(sequence[currentIndex - 1]) : ROUTES.stage3Hub;
-    const lowerRoute = currentIndex >= 0 && currentIndex < sequence.length - 1 ? ROUTES.stage3Room(sequence[currentIndex + 1]) : ROUTES.stage3Hub;
+    const upperRoute = currentIndex > 0 ? getStage3FloorEntryRoute(sequence[currentIndex - 1]) : ROUTES.stage3Hub;
+    const lowerRoute = currentIndex >= 0 && currentIndex < sequence.length - 1 ? getStage3FloorEntryRoute(sequence[currentIndex + 1]) : ROUTES.stage3Hub;
     const upper = createActionButton("[◀ 윗층]", () => navigate(upperRoute), "ghost-button");
     upper.disabled = currentIndex <= 0;
     upper.setAttribute("aria-label", "윗층으로 이동");
     const lower = createActionButton("[아랫층 ▶]", () => navigate(lowerRoute), "ghost-button");
-    lower.setAttribute("aria-label", floor.id === "B2" ? "아랫층 B3 공사 중 페이지로 이동" : floor.id === "B4" ? "아랫층 출구 포탈로 이동" : "아랫층으로 이동");
+    lower.setAttribute("aria-label", floor.id === "B2" ? "아랫층 B3 사슬의 방으로 이동" : floor.id === "B3" ? "아랫층 B4 보스 방으로 이동" : floor.id === "B4" ? "아랫층 출구 포탈로 이동" : "아랫층으로 이동");
     actions.append(upper, lower);
     nav.append(breadcrumb, actions);
     return nav;
   }
 
   function createStage3DocDoors(floor, activeDoc) {
-    const doors = el("div", floor.id === "B2" ? "doc-tabs is-sequence" : "doc-tabs");
+    const isSequence = floor.id === "B2" || floor.id === "B3";
+    const isB3 = floor.routeId === "b3-chain";
+    const doors = el("div", isSequence ? "doc-tabs is-sequence" : "doc-tabs");
     floor.docs.forEach((doc, index) => {
-      const button = createActionButton("", () => navigate(ROUTES.stage3Room(floor.routeId, doc.id)), doc.id === activeDoc.id ? "contract-item-card doc-tab is-active" : "contract-item-card doc-tab");
+      const button = createActionButton("", () => navigate(isB3 ? ROUTES.stage3B3(doc.id, 1) : ROUTES.stage3Room(floor.routeId, doc.id)), doc.id === activeDoc.id ? "contract-item-card doc-tab is-active" : "contract-item-card doc-tab");
       button.setAttribute("aria-label", `${doc.id} ${doc.title} 문서 선택`);
       button.innerHTML = "";
       button.setAttribute("aria-pressed", doc.id === activeDoc.id ? "true" : "false");
       button.append(el("strong", "contract-name", `📜 ${doc.id} ${doc.title}`));
       if (doc.isSideRoom) button.append(el("span", "contract-subtitle", "곁방"));
       doors.append(button);
-      if (floor.id === "B2" && index < floor.docs.length - 1) doors.append(el("span", "doc-tab-arrow", "→"));
+      if (isSequence && index < floor.docs.length - 1) doors.append(el("span", "doc-tab-arrow", "→"));
     });
     return doors;
   }
@@ -1234,13 +1257,17 @@
     detail.append(createKicker(doc.pageTitle || `${doc.id} ${doc.title}`));
     const pages = doc.pages && doc.pages.length ? doc.pages : [{ sections: doc.sections || {} }];
     const key = `${floor.id}-${doc.id}-page`;
-    const pageIndex = clamp(state.stage3TaskPages[key] || 0, 0, pages.length - 1);
+    const isB3 = floor.routeId === "b3-chain";
+    const pageIndex = clamp(isB3 ? state.stage3RoutePage : state.stage3TaskPages[key] || 0, 0, pages.length - 1);
     const sections = pages[pageIndex].sections || {};
-    if (sections.what && sections.what.length) detail.append(createStage3WhatSection(doc, sections.what));
+    if (sections.what && sections.what.length) detail.append(createStage3WhatSection(doc, sections.what, pages[pageIndex].title));
+    if (sections.notes && sections.notes.length) detail.append(createStage3WhatSection(doc, sections.notes, pages[pageIndex].title));
     if (sections.tasks && sections.tasks.length) detail.append(createStage3TasksSection(floor, doc, sections.tasks));
     if (sections.aiExamples && sections.aiExamples.length) detail.append(createStage3AiSection(floor, doc, sections.aiExamples));
     if (sections.mistakes && sections.mistakes.length) detail.append(createStage3MistakesSection(floor, doc, sections.mistakes));
-    if (pages.length > 1) {
+    if (isB3) {
+      detail.append(createStage3B3Pager(floor, doc, pageIndex));
+    } else if (pages.length > 1) {
       const controls = el("div", "pager-controls");
       const go = (offset) => {
         state.stage3TaskPages[key] = clamp(pageIndex + offset, 0, pages.length - 1);
@@ -1256,14 +1283,55 @@
     return detail;
   }
 
-  function createStage3WhatSection(doc, paragraphs) {
+  function getStage3B3Steps() {
+    const floor = getStage3FloorForRoom(getStage3(), "b3-chain");
+    return floor.docs.flatMap((doc) => doc.pages.map((_, index) => ({ docId: doc.id, page: index + 1 })));
+  }
+
+  function getStage3B3Neighbor(docId, page, offset) {
+    const steps = getStage3B3Steps();
+    const index = steps.findIndex((step) => step.docId === docId && step.page === page);
+    const next = steps[index + offset];
+    if (next) return ROUTES.stage3B3(next.docId, next.page);
+    return offset > 0 ? ROUTES.stage3Room("b4-boss") : null;
+  }
+
+  function createStage3B3Pager(floor, doc, pageIndex) {
+    const controls = el("div", "pager-controls");
+    const prevRoute = getStage3B3Neighbor(doc.id, pageIndex + 1, -1);
+    const nextRoute = getStage3B3Neighbor(doc.id, pageIndex + 1, 1);
+    const isLastPage = pageIndex === doc.pages.length - 1;
+    const isLastDoc = floor.docs[floor.docs.length - 1].id === doc.id;
+    const prev = createActionButton("[◀ 이전]", () => navigate(prevRoute), "ghost-button");
+    prev.disabled = !prevRoute;
+    const nextLabel = isLastPage ? (isLastDoc ? "[아랫층 B4 ▶]" : "[다음 문서 ▶]") : "[다음 ▶]";
+    const next = createActionButton(nextLabel, () => navigate(nextRoute), "ghost-button");
+    controls.append(prev, createPageDots(doc.pages.length, pageIndex), next);
+    return controls;
+  }
+
+  function getStage3FloorEntryRoute(routeId) {
+    return routeId === "b3-chain" ? ROUTES.stage3B3("3.1", 1) : ROUTES.stage3Room(routeId);
+  }
+
+  function createStage3WhatSection(doc, paragraphs, title) {
     const section = el("section", "doc-section");
-    section.append(el("h3", "section-title", `📌 ${doc.title}란?`));
+    section.append(el("h3", "section-title", title || `📌 ${doc.title}란?`));
     let list = null;
     paragraphs.forEach((item) => {
       if (typeof item === "string") {
         list = null;
         section.append(createReadableParagraph(item));
+        return;
+      }
+      if (item.type === "example") {
+        list = null;
+        const box = el("aside", "example-box");
+        box.append(el("strong", "example-label", "📋 국고6호 예시"));
+        const text = el("p", "manual-copy readable-copy");
+        appendRichText(text, item.text);
+        box.append(text);
+        section.append(box);
         return;
       }
       if (!list) {
@@ -1283,7 +1351,7 @@
     if (item.children && item.children.length) {
       const sub = el("ul", "doc-bullets doc-sub-bullets");
       item.children.forEach((child) => {
-        const subItem = el("li", "doc-bullet doc-sub-bullet");
+        const subItem = el("li", child.icon ? "doc-bullet doc-sub-bullet" : "doc-bullet doc-sub-bullet is-plain");
         if (child.icon) subItem.append(createPixelIcon(child.icon));
         const childText = el("p", "manual-copy readable-copy");
         appendArticleText(childText, child.text);
@@ -1769,6 +1837,16 @@
     const stage = getStage3();
     if (!stage) return null;
     if (route === ROUTES.stage3Hub) return { type: "hub" };
+    const b3Match = route.match(/^#\/stage3\/b3\/([^/]+)\/([0-9]+)$/);
+    if (b3Match) {
+      const floor = getStage3FloorForRoom(stage, "b3-chain");
+      const room = stage.rooms.find((candidate) => candidate.id === "b3-chain");
+      const docId = decodeURIComponent(b3Match[1]);
+      const doc = floor && floor.docs.find((candidate) => candidate.id === docId);
+      const page = Number(b3Match[2]);
+      if (!room || !doc || page < 1 || page > doc.pages.length) return null;
+      return { type: "room", room, docId, page };
+    }
     const match = route.match(/^#\/stage3\/([^/]+)(?:\/([^/]+))?$/);
     if (!match) return null;
     const room = stage.rooms.find((candidate) => candidate.id === match[1]);
@@ -2045,6 +2123,14 @@
         return;
       }
       if (state.route !== ROUTES.menu) goBack();
+      return;
+    }
+
+    const b3Info = state.route.startsWith("#/stage3/b3/") ? getStage3RouteInfo(state.route) : null;
+    if (b3Info && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      const target = getStage3B3Neighbor(b3Info.docId, b3Info.page, event.key === "ArrowRight" ? 1 : -1);
+      event.preventDefault();
+      if (target) navigate(target);
       return;
     }
 
